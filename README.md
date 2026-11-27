@@ -29,17 +29,15 @@ For manual installation, copy the `custom_components/bloomin8_eink_canvas` folde
 
 The device info panel shows the frame manufacturer, model family, firmware version, board model, and serial number when available. The media player shows the current image filename as its media title. Battery appears under Diagnostics.
 
-## What You Can Do With It
+The media browser lists frame galleries alongside Home Assistant Media.
 
-### 🛠️ Available Services
+## BLOOMIN8 actions
 
-All integration services are available under the domain `bloomin8_eink_canvas`:
-
-#### System Control
+### Settings
 
   * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity).
 
-#### Image (Upload / Delete)
+### Images
 
   * `bloomin8_eink_canvas.upload_image_url`: Download an image from a URL, convert to JPEG, optionally process for screen, upload, optionally show immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
@@ -47,13 +45,13 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
   * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload pre-processed dithered raw image data (advanced).
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
 
-#### Gallery
+### Galleries
 
   * `bloomin8_eink_canvas.create_gallery`: Create a new empty gallery.
   * `bloomin8_eink_canvas.delete_gallery`: Delete a gallery and all contained images.
   * `bloomin8_eink_canvas.list_galleries`: List galleries on the device (may return a service response depending on Home Assistant version).
 
-#### Playlist
+### Playlists
 
   * `bloomin8_eink_canvas.show_playlist`: Start playlist playback on the device.
   * `bloomin8_eink_canvas.put_playlist`: Create or overwrite a playlist definition.
@@ -61,37 +59,7 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
   * `bloomin8_eink_canvas.list_playlists`: List playlists (may return a service response depending on Home Assistant version).
   * `bloomin8_eink_canvas.get_playlist`: Get one playlist definition (may return a service response depending on Home Assistant version).
 
-#### Home Assistant standard services (optional)
-
-These are Home Assistant core services (not `bloomin8_eink_canvas.*`), but they work well with this integration:
-
-  * `media_player.media_next_track`: Advance a playlist or gallery slideshow. The Next control is hidden in single-image mode.
-  * `media_player.play_media`: Send an image to the Canvas via the media player entity.
-  * `button.press`: Press Sleep, Reboot, Clear Screen, Whistle, or Refresh Info on the selected frame.
-
-**Media Browser:** Open a frame gallery directly from the top level, or choose Home Assistant Media to browse other image sources.
-
-
-**Display a new family photo every morning:**
-
-```yaml
-service: media_player.play_media
-target:
-  entity_id: media_player.living_room_portal
-data:
-  media_content_type: "image/jpeg"
-  media_content_id: "/media/local/photos/family_photo_of_the_day.jpg"
-```
-
-**Put the frame to sleep when you go to bed:**
-
-```yaml
-service: button.press
-target:
-  entity_id: button.living_room_portal_sleep
-```
-
-Here are some ideas our team cooked up:
+## Automation ideas
 
   * **Morning Routine:** Show an inspiring, AI-generated landscape at 7 AM.
   * **Weather Display:** Show a sunny image when it's nice out, or a rainy one when it's gloomy.
@@ -105,7 +73,7 @@ Here are some ideas our team cooked up:
 
 Home Assistant checks for device info at startup and after actions that change what the frame displays. It does not poll the frame on a timer. The connectivity sensor checks cached information locally.
 
-Press **Refresh Info** to read the current status. If the frame is asleep, the integration attempts to wake it through a Bluetooth proxy first. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
+An on-demand refresh wakes a sleeping frame through a Bluetooth proxy when available. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
 
 -----
 
@@ -124,7 +92,6 @@ Press **Refresh Info** to read the current status. If the frame is asleep, the i
 
 **Status not updating?**
   * Make sure your device is awake.
-  * Press **Refresh Info** on the frame.
   * The **Connectivity** binary sensor turns on after local API contact and off after a failed check or the idle timeout. With Bluetooth tracking, it becomes unavailable when Home Assistant loses the frame’s advertisement.
   * Restart the integration (or HA itself).
 
