@@ -11,6 +11,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
 
 ### Device information
+- The Device Info sensor exposes its three possible connection states to Home Assistant.
 - Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
 
 ### Frame controls

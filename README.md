@@ -145,7 +145,7 @@ If you want state updates without preventing sleep:
 **Status not updating?**
   * Make sure your device is awake.
   * Try pressing the **Refresh Info** button or calling the `bloomin8_eink_canvas.refresh_device_info` service.
-  * Check the **Device Info** sensor for connection status.
+  * Check the **Device Info** sensor for connection status: `Online`, `Asleep (assumed)`, or `Offline`.
   * Restart the integration (or HA itself).
 
 **Still stuck? Enable debug logs.** Add this to your `configuration.yaml`:

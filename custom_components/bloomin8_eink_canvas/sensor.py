@@ -143,6 +143,9 @@ class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
 class EinkDeviceInfoSensor(EinkBaseCoordinatorSensor):
     """Device information sensor."""
 
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["Online", "Asleep (assumed)", "Offline"]
+
     def __init__(self, coordinator, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, hass, config_entry, host, device_name)
