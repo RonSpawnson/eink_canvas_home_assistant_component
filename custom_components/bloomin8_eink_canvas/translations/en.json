@@ -25,14 +25,14 @@
             },
             "bluetooth_confirm": {
                 "title": "Set up the discovered frame",
-                "description": "Wake the frame over Bluetooth, then search for it on Wi-Fi for up to 10 seconds."
+                "description": "Wake the frame and read its Wi-Fi address over Bluetooth."
             }
         },
         "error": {
             "cannot_connect": "Failed to connect to device",
             "invalid_auth": "Invalid authentication",
             "unknown": "Unexpected error occurred",
-            "discovery_failed": "No matching frame appeared on the network. Enter its IP address to continue.",
+            "discovery_failed": "Could not read the Wi-Fi address over Bluetooth. Enter its IP address to continue.",
             "wrong_device": "This IP address belongs to a different frame."
         },
         "abort": {

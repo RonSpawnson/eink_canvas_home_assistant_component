@@ -37,9 +37,9 @@ The manual way (if you like living on the edge): -->
 
 1.  Go to `Settings` \> `Devices & Services`.
 2.  Click `Add Integration` and search for `BLOOMIN8`.
-3.  Choose a frame from the Bluetooth and Zeroconf results, or enter its IP address. Zeroconf discovery also works without a Bluetooth proxy. Setup reads the name and Bluetooth address from the frame.
+3.  Choose a frame from the Bluetooth scan, or enter its IP address manually.
 
-You can also start from the Bluetooth discovery card. Confirm setup to wake the frame over Bluetooth and search the local network once for up to 10 seconds. If discovery misses it, enter the frame's IP address.
+You can also start from a Bluetooth discovery card. Home Assistant wakes the selected frame through a Bluetooth proxy and reads its Wi-Fi address. If the local connection fails, you can edit the address and retry.
 
 Open the integration's options to change image orientation, fill mode, or background color.
 

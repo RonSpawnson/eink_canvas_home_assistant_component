@@ -59,95 +59,6 @@ class _DiscoveredCandidate:
     bt_mac_norm: str
 
 
-async def _async_mdns_http_candidates(
-    hass: HomeAssistant,
-    *,
-    browse_timeout: float = 5.0,
-    max_instances: int = 40,
-    max_resolve: int = 25,
-) -> list[str]:
-    """Browse _http._tcp.local. via Zeroconf and return candidate IPv4 addresses.
-
-    We keep this conservative:
-    - _http._tcp is very generic, so we cap instance count and resolution.
-    - Return unique IPv4 strings (e.g. "192.168.1.10").
-    """
-
-    try:
-        from homeassistant.components import zeroconf as ha_zeroconf
-        from zeroconf import ServiceStateChange
-        from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
-    except Exception as err:  # pragma: no cover
-        _LOGGER.debug("Zeroconf libraries not available (%s: %s)", type(err).__name__, err)
-        return []
-
-    # Home Assistant 2025.12+: use the shared async instance.
-    # Older versions had a different wrapper shape.
-    try:
-        zc = await ha_zeroconf.async_get_async_instance(hass)
-    except AttributeError:
-        # Fallback for older Home Assistant builds.
-        zc = await ha_zeroconf.async_get_instance(hass)
-    except Exception as err:
-        _LOGGER.debug("Failed to get Zeroconf instance (%s: %s)", type(err).__name__, err)
-        return []
-
-    # zeroconf asyncio helpers typically want an *AsyncZeroconf* instance.
-    # Depending on HA version, we may have:
-    # - HaAsyncZeroconf (wrapper) with .zeroconf (AsyncZeroconf)
-    # - HaAsyncZeroconf (wrapper) with .aiozc (AsyncZeroconf)
-    # - AsyncZeroconf itself
-    async_zeroconf = getattr(zc, "zeroconf", None) or getattr(zc, "aiozc", None) or zc
-
-    service_type = "_http._tcp.local."
-    seen_names: list[str] = []
-
-    # NOTE: Newer zeroconf versions call handlers with keyword arguments
-    # (e.g. zeroconf=..., service_type=..., name=..., state_change=...).
-    # Older versions pass positional args.
-    def _on_state_change(
-        zeroconf=None,  # noqa: ANN001 - external callback signature
-        service_type=None,  # noqa: ANN001 - external callback signature
-        name: str | None = None,
-        state_change: ServiceStateChange | None = None,
-        **_kwargs: Any,
-    ) -> None:
-        if state_change is not ServiceStateChange.Added:
-            return
-        if name and name not in seen_names:
-            seen_names.append(name)
-
-    browser = AsyncServiceBrowser(async_zeroconf, service_type, handlers=[_on_state_change])
-    try:
-        await asyncio.sleep(max(0.5, float(browse_timeout)))
-    finally:
-        try:
-            await browser.async_cancel()
-        except Exception:
-            pass
-
-    names = seen_names[: max(0, int(max_instances))]
-    ips: set[str] = set()
-
-    # Resolve a capped number of instances to avoid overloading the network.
-    async def resolve(name: str) -> None:
-        try:
-            info = AsyncServiceInfo(service_type, name)
-            ok = await info.async_request(async_zeroconf, timeout=2000)
-            if not ok:
-                return
-            for addr in info.parsed_addresses():
-                # Keep IPv4 only for now.
-                if ":" in addr:
-                    continue
-                ips.add(addr)
-        except Exception:
-            return
-
-    await asyncio.gather(*(resolve(name) for name in names[:max_resolve]))
-    return sorted(ips)
-
-
 def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> bool:
     """Best-effort check if a discovered BLE device looks like a Bloomin8 Canvas."""
     # Prefer stable identifiers from the advertisement payload.
@@ -206,7 +117,6 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._ble_address: str | None = None
-        self._discovered: dict[str, _DiscoveredCandidate] = {}
         self._bluetooth_addresses: set[str] = set()
 
     @staticmethod
@@ -244,31 +154,26 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             selected = user_input[CONF_DISCOVERED_DEVICE]
             if selected == "manual":
                 return await self.async_step_manual()
-            if selected in self._discovered:
-                return await self._finish(self._discovered[selected])
             if selected in self._bluetooth_addresses:
                 self._ble_address = selected
                 return await self._wake_and_discover()
 
-        self._discovered = await self._discover_frames()
-        # Home Assistant scans continuously, including while Zeroconf is browsing.
         labels: dict[str, str] = {}
         if "bluetooth" in self.hass.config.components:
+            # Older Home Assistant versions expose only the advertisement cache.
+            if request_scan := getattr(bluetooth, "async_request_active_scan", None):
+                await request_scan(self.hass, DISCOVERY_TIMEOUT)
             for info in bluetooth.async_discovered_service_info(self.hass, connectable=True):
                 mac = normalize_bt_mac(info.address)
                 if mac and _is_probably_bloomin8(info):
                     labels[mac] = f"{info.name or DEFAULT_NAME} ({mac})"
 
         self._bluetooth_addresses = set(labels)
-        for mac, frame in self._discovered.items():
-            labels[mac] = f"{frame.name or DEFAULT_NAME} ({frame.host})"
-
         configured = self._async_current_ids()
         options = [
             selector.SelectOptionDict(value=mac, label=label)
             for mac, label in sorted(labels.items(), key=lambda item: item[1])
             if mac not in configured
-            and (mac not in self._discovered or self._discovered[mac].sn not in configured)
         ]
         if not options:
             return await self.async_step_manual()
@@ -288,32 +193,16 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    async def _discover_frames(self) -> dict[str, _DiscoveredCandidate]:
-        frames: dict[str, _DiscoveredCandidate] = {}
-        sem = asyncio.Semaphore(5)
-
-        async def probe(host: str) -> None:
-            async with sem:
-                frame = await _read_frame(self.hass, host)
-                if frame and (not self._ble_address or frame.bt_mac_norm == self._ble_address):
-                    frames[frame.bt_mac_norm] = frame
-
-        try:
-            async with asyncio.timeout(DISCOVERY_TIMEOUT):
-                hosts = await _async_mdns_http_candidates(self.hass)
-                await asyncio.gather(*(probe(host) for host in hosts))
-        except TimeoutError:
-            _LOGGER.debug("Frame discovery reached its %s-second deadline", DISCOVERY_TIMEOUT)
-        except OSError as err:
-            _LOGGER.debug("Zeroconf discovery unavailable: %s", err)
-        return frames
-
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
-        await async_ble_wake(self.hass, self._ble_address)
-        frames = await self._discover_frames()
-        if frames:
-            return await self._finish(frames[self._ble_address])
+        try:
+            async with asyncio.timeout(DISCOVERY_TIMEOUT):
+                result = await async_ble_wake(self.hass, self._ble_address, read_ip=True)
+                host = result.ip_address
+        except TimeoutError:
+            host = None
+        if host:
+            return await self._host_form("manual", {CONF_HOST: host}, already_woken=True)
         return self.async_show_form(
             step_id="manual",
             data_schema=vol.Schema({vol.Required(CONF_HOST): str}),
@@ -359,6 +248,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         step: str,
         user_input: dict[str, Any] | None,
         entry: config_entries.ConfigEntry | None = None,
+        *,
+        already_woken: bool = False,
     ) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
@@ -367,7 +258,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             wake_address = self._ble_address or (
                 entry.data.get(CONF_MAC_ADDRESS) if entry else None
             )
-            if frame is None and wake_address:
+            if frame is None and wake_address and not already_woken:
                 await _async_ble_wake_and_wait(self.hass, wake_address)
                 frame = await _read_frame(self.hass, host)
             if frame is None:
