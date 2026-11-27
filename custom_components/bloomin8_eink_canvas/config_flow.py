@@ -44,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 CONF_DISCOVERED_DEVICE = "discovered_device"
+DISCOVERY_TIMEOUT = 10
 
 
 _EXPECTED_MS_CODE = "ARPO"
@@ -236,9 +237,6 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         if user_input is None:
             return self.async_show_form(step_id="bluetooth_confirm", data_schema=vol.Schema({}))
-        frames = await self._discover_frames()
-        if frames:
-            return await self._finish(frames[self._ble_address])
         return await self._wake_and_discover()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -291,27 +289,28 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _discover_frames(self) -> dict[str, _DiscoveredCandidate]:
-        try:
-            hosts = await _async_mdns_http_candidates(self.hass)
-        except OSError as err:
-            _LOGGER.debug("Zeroconf discovery unavailable: %s", err)
-            return {}
+        frames: dict[str, _DiscoveredCandidate] = {}
         sem = asyncio.Semaphore(5)
 
-        async def probe(host: str) -> _DiscoveredCandidate | None:
+        async def probe(host: str) -> None:
             async with sem:
-                return await _read_frame(self.hass, host)
+                frame = await _read_frame(self.hass, host)
+                if frame and (not self._ble_address or frame.bt_mac_norm == self._ble_address):
+                    frames[frame.bt_mac_norm] = frame
 
-        frames = await asyncio.gather(*(probe(host) for host in hosts))
-        return {
-            frame.bt_mac_norm: frame
-            for frame in frames
-            if frame and (not self._ble_address or frame.bt_mac_norm == self._ble_address)
-        }
+        try:
+            async with asyncio.timeout(DISCOVERY_TIMEOUT):
+                hosts = await _async_mdns_http_candidates(self.hass)
+                await asyncio.gather(*(probe(host) for host in hosts))
+        except TimeoutError:
+            _LOGGER.debug("Frame discovery reached its %s-second deadline", DISCOVERY_TIMEOUT)
+        except OSError as err:
+            _LOGGER.debug("Zeroconf discovery unavailable: %s", err)
+        return frames
 
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
-        await _async_ble_wake_and_wait(self.hass, self._ble_address)
+        await async_ble_wake(self.hass, self._ble_address)
         frames = await self._discover_frames()
         if frames:
             return await self._finish(frames[self._ble_address])

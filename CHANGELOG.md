@@ -10,7 +10,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ### Frame setup
 - Discover frames whose Bluetooth proxy reports the Device Information UUID in service data.
 - Search Bluetooth and Zeroconf when setup opens. Select a discovered frame or enter its IP address.
-- Read the frame name and Bluetooth address from the local API. Bluetooth setup searches for the frame on Wi-Fi and wakes it when needed.
+- Read the frame name and Bluetooth address from the local API. Bluetooth setup attempts a wake before one network search. The search has a 10-second deadline and also works without a Bluetooth proxy.
 - Wake offline frames automatically through a Home Assistant Bluetooth proxy. An existing frame without a saved Bluetooth address learns it from its next device-info update. Use the frame app to change its name.
 - Adjust image orientation, fill mode, and background color in the integration options. Existing image preferences carry over.
 

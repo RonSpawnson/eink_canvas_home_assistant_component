@@ -1,5 +1,6 @@
 """Frame setup, wake behavior, and upgrade tests."""
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.hosts = self.enterContext(
             patch.object(flow, "_async_mdns_http_candidates", return_value=[HOST])
         )
-        self.wake = self.enterContext(patch.object(flow, "_async_ble_wake_and_wait"))
+        self.wake = self.enterContext(patch.object(flow, "async_ble_wake"))
 
     def test_proxy_service_data_discovery(self):
         manifest = json.loads(Path(integration.__file__).with_name("manifest.json").read_text())
@@ -65,7 +66,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.flow.async_set_unique_id.assert_awaited_once_with(MAC, raise_on_progress=False)
         self.wake.assert_not_awaited()
 
-    async def test_bluetooth_wakes_only_after_missing_match(self):
+    async def test_bluetooth_wakes_before_single_search(self):
         advertisement = SimpleNamespace(
             address=MAC,
             name="Kitchen",
@@ -75,15 +76,42 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         result = await self.flow.async_step_bluetooth(advertisement)
         self.assertEqual(result["step_id"], "bluetooth_confirm")
         self.read.assert_not_awaited()
-        self.read.side_effect = [INFO | {"bt_mac": "112233445566"}, INFO]
+
+        async def browse(hass):
+            self.wake.assert_awaited_once_with(hass, MAC)
+            return [HOST]
+
+        self.hosts.side_effect = browse
         result = await self.flow.async_step_bluetooth_confirm({})
         self.wake.assert_awaited_once_with(self.flow.hass, MAC)
         self.assertEqual(result["data"]["host"], HOST)
+        self.hosts.assert_awaited_once()
 
-    async def test_online_bluetooth_match(self):
+    async def test_discovery_timeout_keeps_verified_frames(self):
         self.flow._ble_address = MAC
-        result = await self.flow.async_step_bluetooth_confirm({})
+        self.hosts.return_value = [HOST, "192.0.2.2"]
+
+        async def read(hass, host):
+            if host == HOST:
+                return flow._DiscoveredCandidate(HOST, "Kitchen", "123", MAC)
+            await asyncio.Future()
+
+        with (
+            patch.object(flow, "_read_frame", side_effect=read),
+            patch.object(flow, "DISCOVERY_TIMEOUT", 0.02),
+        ):
+            result = await self.flow.async_step_bluetooth_confirm({})
         self.assertEqual(result["title"], "Kitchen")
+        self.hosts.assert_awaited_once()
+
+    async def test_add_integration_without_bluetooth_still_finds_frame(self):
+        self.flow.hass.config.components = set()
+        self.flow._async_current_ids = Mock(return_value=set())
+        result = await self.flow.async_step_user()
+        self.assertEqual(result["step_id"], "user")
+        result = await self.flow.async_step_user({"discovered_device": MAC})
+        self.assertEqual(result["data"]["host"], HOST)
+        self.hosts.assert_awaited_once()
         self.wake.assert_not_awaited()
 
     async def test_manual_fallback_rejects_other_frame(self):
