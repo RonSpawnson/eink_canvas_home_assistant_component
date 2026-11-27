@@ -37,7 +37,7 @@ The manual way (if you like living on the edge): -->
 
 1.  Go to `Settings` \> `Devices & Services`.
 2.  Click `Add Integration` and search for `BLOOMIN8`.
-3.  Choose network discovery or enter the frame's IP address. Setup reads the name and Bluetooth address from the frame.
+3.  Choose a frame from the Bluetooth and Zeroconf results, or enter its IP address. Setup reads the name and Bluetooth address from the frame.
 
 You can also start from the Bluetooth discovery card. Confirm setup to search the local network. If the frame is offline, Home Assistant sends a wake pulse and searches again. If discovery misses it, enter the frame's IP address.
 

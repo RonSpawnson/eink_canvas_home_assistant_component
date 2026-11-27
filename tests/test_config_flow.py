@@ -42,7 +42,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(field.description["suggested_value"], HOST)
         result = await self.flow.async_step_manual({"host": HOST})
         self.assertEqual(result["data"], {"host": HOST, "name": "Kitchen", "mac_address": MAC})
-        self.flow.async_set_unique_id.assert_awaited_once_with(MAC)
+        self.flow.async_set_unique_id.assert_awaited_once_with(MAC, raise_on_progress=False)
         self.wake.assert_not_awaited()
 
     async def test_bluetooth_wakes_only_after_missing_match(self):
@@ -62,14 +62,14 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
 
     async def test_online_bluetooth_match(self):
         self.flow._ble_address = MAC
-        result = await self.flow.async_step_discover()
+        result = await self.flow.async_step_bluetooth_confirm({})
         self.assertEqual(result["title"], "Kitchen")
         self.wake.assert_not_awaited()
 
     async def test_manual_fallback_rejects_other_frame(self):
         self.flow._ble_address = "11:22:33:44:55:66"
         self.hosts.return_value = []
-        result = await self.flow.async_step_discover()
+        result = await self.flow.async_step_bluetooth_confirm({})
         self.assertEqual(result["step_id"], "manual")
         result = await self.flow.async_step_manual({"host": HOST})
         self.assertEqual(result["errors"], {"base": "wrong_device"})
@@ -177,3 +177,43 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             entry, unique_id=MAC, data={"host": HOST, "mac_address": MAC}
         )
         hass.config_entries.async_schedule_reload.assert_called_once_with("id")
+
+    async def test_user_combines_bluetooth_and_zeroconf(self):
+        other = "11:22:33:44:55:66"
+        self.flow.hass.config.components = {"bluetooth"}
+        self.flow._async_current_ids = Mock(return_value=set())
+
+        def advertisement(mac):
+            return SimpleNamespace(
+                address=mac, name="BLOOMIN8", manufacturer_data={}, service_uuids=[]
+            )
+
+        with patch.object(
+            flow.bluetooth,
+            "async_discovered_service_info",
+            return_value=[advertisement(MAC), advertisement(other)],
+        ):
+            result = await self.flow.async_step_user()
+        (field,) = result["data_schema"].schema.values()
+        self.assertEqual({opt["value"] for opt in field.config["options"]}, {MAC, other, "manual"})
+        self.assertEqual(len(field.config["options"]), 3)
+        self.wake.assert_not_awaited()
+        self.assertEqual(
+            (await self.flow.async_step_user({"discovered_device": "manual"}))["step_id"], "manual"
+        )
+        self.assertEqual(
+            (await self.flow.async_step_user({"discovered_device": MAC}))["data"]["host"], HOST
+        )
+        self.wake.assert_not_awaited()
+        self.read.return_value = INFO | {"bt_mac": other}
+        result = await self.flow.async_step_user({"discovered_device": other})
+        self.assertEqual(result["data"]["mac_address"], other)
+        self.wake.assert_awaited_once_with(self.flow.hass, other)
+
+    async def test_user_goes_to_manual_when_no_new_frames(self):
+        self.flow.hass.config.components = set()
+        self.flow._async_current_ids = Mock(return_value={MAC})
+        result = await self.flow.async_step_user()
+        self.assertEqual(result["step_id"], "manual")
+        self.assertFalse(result["errors"])
+        self.wake.assert_not_awaited()

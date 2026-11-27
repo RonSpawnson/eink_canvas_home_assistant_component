@@ -3,30 +3,17 @@
         "flow_title": "{name} ({address})",
         "step": {
             "user": {
-                "title": "Connect to BLOOMIN8 E-Ink Canvas",
-                "description": "Set up your BLOOMIN8 E-Ink Canvas display.",
-                "menu_options": {
-                    "manual": "Manual setup (IP)",
-                    "discover": "Discover on the network (mDNS)"
-                },
-                "data": {},
-                "data_description": {}
+                "title": "Set up BLOOMIN8 E-Ink Canvas",
+                "description": "Choose a discovered frame or enter its IP address.",
+                "data": {
+                    "discovered_device": "Frame"
+                }
             },
             "manual": {
                 "title": "Connect to BLOOMIN8 E-Ink Canvas",
                 "description": "Enter the IP address of the awake frame.",
                 "data": {
                     "host": "IP address"
-                }
-            },
-            "discover": {
-                "title": "Discover BLOOMIN8 E-Ink Canvas",
-                "description": "Select your frame.",
-                "data": {
-                    "discovered_device": "Discovered device"
-                },
-                "data_description": {
-                    "discovered_device": "Select a device found on the network. The integration verifies it by calling GET /deviceInfo and matching ms_code/type/sn/bt_mac."
                 }
             },
             "reconfigure": {
@@ -81,6 +68,11 @@
             "options": {
                 "white": "White",
                 "black": "Black"
+            }
+        },
+        "discovered_device": {
+            "options": {
+                "manual": "Enter IP address manually"
             }
         }
     },

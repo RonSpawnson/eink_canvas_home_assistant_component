@@ -129,20 +129,21 @@ async def _async_mdns_http_candidates(
     ips: set[str] = set()
 
     # Resolve a capped number of instances to avoid overloading the network.
-    for name in names[: max(0, int(max_resolve))]:
+    async def resolve(name: str) -> None:
         try:
             info = AsyncServiceInfo(service_type, name)
             ok = await info.async_request(async_zeroconf, timeout=2000)
             if not ok:
-                continue
+                return
             for addr in info.parsed_addresses():
                 # Keep IPv4 only for now.
                 if ":" in addr:
                     continue
                 ips.add(addr)
         except Exception:
-            continue
+            return
 
+    await asyncio.gather(*(resolve(name) for name in names[:max_resolve]))
     return sorted(ips)
 
 
@@ -205,6 +206,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._ble_address: str | None = None
         self._discovered: dict[str, _DiscoveredCandidate] = {}
+        self._bluetooth_addresses: set[str] = set()
 
     @staticmethod
     @callback
@@ -234,13 +236,66 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         if user_input is None:
             return self.async_show_form(step_id="bluetooth_confirm", data_schema=vol.Schema({}))
-        return await self.async_step_discover()
+        frames = await self._discover_frames()
+        if frames:
+            return await self._finish(frames[self._ble_address])
+        return await self._wake_and_discover()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["manual", "discover"])
+        if user_input is not None:
+            selected = user_input[CONF_DISCOVERED_DEVICE]
+            if selected == "manual":
+                return await self.async_step_manual()
+            if selected in self._discovered:
+                return await self._finish(self._discovered[selected])
+            if selected in self._bluetooth_addresses:
+                self._ble_address = selected
+                return await self._wake_and_discover()
+
+        self._discovered = await self._discover_frames()
+        # Home Assistant scans continuously, including while Zeroconf is browsing.
+        labels: dict[str, str] = {}
+        if "bluetooth" in self.hass.config.components:
+            for info in bluetooth.async_discovered_service_info(self.hass, connectable=True):
+                mac = normalize_bt_mac(info.address)
+                if mac and _is_probably_bloomin8(info):
+                    labels[mac] = f"{info.name or DEFAULT_NAME} ({mac})"
+
+        self._bluetooth_addresses = set(labels)
+        for mac, frame in self._discovered.items():
+            labels[mac] = f"{frame.name or DEFAULT_NAME} ({frame.host})"
+
+        configured = self._async_current_ids()
+        options = [
+            selector.SelectOptionDict(value=mac, label=label)
+            for mac, label in sorted(labels.items(), key=lambda item: item[1])
+            if mac not in configured
+            and (mac not in self._discovered or self._discovered[mac].sn not in configured)
+        ]
+        if not options:
+            return await self.async_step_manual()
+        options.append(selector.SelectOptionDict(value="manual", label="manual"))
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DISCOVERED_DEVICE): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options,
+                            translation_key=CONF_DISCOVERED_DEVICE,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
 
     async def _discover_frames(self) -> dict[str, _DiscoveredCandidate]:
-        hosts = await _async_mdns_http_candidates(self.hass)
+        try:
+            hosts = await _async_mdns_http_candidates(self.hass)
+        except OSError as err:
+            _LOGGER.debug("Zeroconf discovery unavailable: %s", err)
+            return {}
         sem = asyncio.Semaphore(5)
 
         async def probe(host: str) -> _DiscoveredCandidate | None:
@@ -249,47 +304,21 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         frames = await asyncio.gather(*(probe(host) for host in hosts))
         return {
-            frame.host: frame
+            frame.bt_mac_norm: frame
             for frame in frames
             if frame and (not self._ble_address or frame.bt_mac_norm == self._ble_address)
         }
 
-    async def async_step_discover(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        if user_input and (
-            selected := self._discovered.get(user_input.get(CONF_DISCOVERED_DEVICE))
-        ):
-            return await self._finish(selected)
-        self._discovered = await self._discover_frames()
-        if not self._discovered and self._ble_address:
-            await _async_ble_wake_and_wait(self.hass, self._ble_address)
-            self._discovered = await self._discover_frames()
-        if not self._discovered:
-            return self.async_show_form(
-                step_id="manual",
-                data_schema=vol.Schema({vol.Required(CONF_HOST): str}),
-                errors={"base": "discovery_failed"},
-            )
-        if self._ble_address and len(self._discovered) == 1:
-            return await self._finish(next(iter(self._discovered.values())))
-        options = [
-            selector.SelectOptionDict(
-                value=frame.host, label=f"{frame.name or DEFAULT_NAME} ({frame.host})"
-            )
-            for frame in self._discovered.values()
-        ]
+    async def _wake_and_discover(self) -> ConfigFlowResult:
+        assert self._ble_address is not None
+        await _async_ble_wake_and_wait(self.hass, self._ble_address)
+        frames = await self._discover_frames()
+        if frames:
+            return await self._finish(frames[self._ble_address])
         return self.async_show_form(
-            step_id="discover",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_DISCOVERED_DEVICE): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=options, mode=selector.SelectSelectorMode.DROPDOWN
-                        )
-                    )
-                }
-            ),
+            step_id="manual",
+            data_schema=vol.Schema({vol.Required(CONF_HOST): str}),
+            errors={"base": "discovery_failed"},
         )
 
     async def _finish(
@@ -297,14 +326,16 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
-        existing = await self.async_set_unique_id(frame.bt_mac_norm)
+        existing = await self.async_set_unique_id(frame.bt_mac_norm, raise_on_progress=False)
         if existing and existing is not entry:
             return self.async_abort(reason="already_configured")
         legacy = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, frame.sn)
         if legacy is not None and legacy is not entry:
             if not legacy.data.get(CONF_MAC_ADDRESS):
                 self.hass.config_entries.async_update_entry(
-                    legacy, unique_id=frame.bt_mac_norm, data={**legacy.data, CONF_MAC_ADDRESS: frame.bt_mac_norm}
+                    legacy,
+                    unique_id=frame.bt_mac_norm,
+                    data={**legacy.data, CONF_MAC_ADDRESS: frame.bt_mac_norm},
                 )
                 self.hass.config_entries.async_schedule_reload(legacy.entry_id)
             return self.async_abort(reason="already_configured")
