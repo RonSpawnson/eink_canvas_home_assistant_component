@@ -37,12 +37,6 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
 
 #### System Control
 
-  * `bloomin8_eink_canvas.show_next`: Display the next image in the current gallery or playlist.
-  * `bloomin8_eink_canvas.sleep`: Put the device into sleep mode.
-  * `bloomin8_eink_canvas.reboot`: Restart the device.
-  * `bloomin8_eink_canvas.clear_screen`: Clear the display screen.
-  * `bloomin8_eink_canvas.whistle`: Send a keep-alive request to delay inactivity sleep.
-  * `bloomin8_eink_canvas.refresh_device_info`: Manually refresh and update device information.
   * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity).
 
 #### Image (Upload / Delete)
@@ -73,7 +67,7 @@ These are Home Assistant core services (not `bloomin8_eink_canvas.*`), but they 
 
   * `media_player.media_next_track`: Advance a playlist or gallery slideshow. The Next control is hidden in single-image mode.
   * `media_player.play_media`: Send an image to the Canvas via the media player entity.
-  * `button.press`: Press button entities exposed by the integration (e.g., Sleep, Refresh Info, Wake Bluetooth).
+  * `button.press`: Press Sleep, Reboot, Clear Screen, Whistle, or Refresh Info on the selected frame.
 
 **Media Browser:** Open a frame gallery directly from the top level, or choose Home Assistant Media to browse other image sources.
 
@@ -104,28 +98,14 @@ Here are some ideas our team cooked up:
   * **Evening Wind-down:** Switch to calm, minimalist art when your "Goodnight" scene runs.
   * **Smart Sleep:** Automatically adjust sleep duration based on season or schedule.
   * **Storage Monitoring:** Find the Free storage sensor under Configuration. It shows the space available for images in MB.
-  * **Auto-refresh:** If you enable polling, Home Assistant can periodically refresh device info to keep status current.
 
 -----
 
-## Power saving / Polling
+## Power saving
 
-**Polling can keep a device awake — this integration therefore implements polling in a deliberately "safe" way.**
+Home Assistant checks for device info at startup and after actions that change what the frame displays. It does not poll the frame on a timer. The connectivity sensor checks cached information locally.
 
-Important: **"Max Idle Time" / `max_idle` is a device setting** (Canvas firmware), not just an internal Home Assistant option.
-You can change it in Home Assistant via:
-
-  * the **"Max Idle Time" select entity** (device configuration), or
-  * the **`bloomin8_eink_canvas.update_settings`** service (field `max_idle`).
-
-By default, `enable_polling` is **disabled** so the Canvas can sleep (Deep Sleep) and save power/battery.
-
-Practical tip: If you configure **Max Idle Time** to a very low value (e.g. 10–30s), expect more frequent wake-ups. Each wake adds time before the next action.
-
-If you want state updates without preventing sleep:
-
-  * Use the **Refresh Info** button or call `bloomin8_eink_canvas.refresh_device_info` (recommended for low power).
-  * Or enable `enable_polling` in the integration configuration: the integration will poll using an interval **larger than the device's Max Idle Time** (derived from `max_idle`) so it should **not** keep the Canvas awake.
+Press **Refresh Info** to read the current status. If the frame is asleep, the integration attempts to wake it through a Bluetooth proxy first. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
 
 -----
 
@@ -144,7 +124,7 @@ If you want state updates without preventing sleep:
 
 **Status not updating?**
   * Make sure your device is awake.
-  * Try pressing the **Refresh Info** button or calling the `bloomin8_eink_canvas.refresh_device_info` service.
+  * Press **Refresh Info** on the frame.
   * The **Connectivity** binary sensor turns on after local API contact and off after a failed check or the idle timeout. With Bluetooth tracking, it becomes unavailable when Home Assistant loses the frame’s advertisement.
   * Restart the integration (or HA itself).
 

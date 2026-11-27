@@ -16,6 +16,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
 
 ### Frame controls
+- Replace the removed `show_next` action with `media_player.media_next_track`. Replace `sleep`, `reboot`, `clear_screen`, `whistle`, and `refresh_device_info` with `button.press` targeting the corresponding frame button.
+- Refresh Info also replaces the Wake (Bluetooth) button. Buttons and settings selects target the selected frame.
+- The media player uses the device name. Use dedicated sensors and standard media player attributes in templates that used custom attributes. Integration messages are available in the Home Assistant log.
 - Free storage reports a numeric measurement in MB. Update templates that parsed the old Storage state.
 - Find Storage, Sleep, Whistle, and Clear Screen under Configuration on the device page.
 - The media player offers Next track during playlist or gallery slideshow playback. Update automations that pressed the removed Next Image button.

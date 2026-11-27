@@ -174,6 +174,7 @@ class EinkSleepDurationSelect(EinkBaseSelect):
             DOMAIN,
             "update_settings",
             {
+                "entity_id": self.entity_id,
                 "sleep_duration": SLEEP_DURATION_OPTIONS[option],
             },
             blocking=True,
@@ -190,21 +191,12 @@ class EinkMaxIdleSelect(EinkBaseSelect):
         self._attr_unique_id = f"eink_display_{host}_max_idle"
         self._attr_icon = "mdi:timer"
         self._attr_options = list(MAX_IDLE_OPTIONS.keys())
-        self._raw_max_idle: int | None = None
-
-    @property
-    def extra_state_attributes(self) -> dict[str, int] | None:
-        """Return entity specific state attributes."""
-        if self._raw_max_idle is not None:
-            return {"raw_max_idle_seconds": self._raw_max_idle}
-        return None
 
     async def async_update(self) -> None:
         """Update the select input value."""
         device_info = self._get_device_info()
         if device_info:
             current_value = device_info.get("max_idle", 300)
-            self._raw_max_idle = current_value
             # Find the matching option
             for option, value in MAX_IDLE_OPTIONS.items():
                 if value == current_value:
@@ -259,6 +251,7 @@ class EinkMaxIdleSelect(EinkBaseSelect):
             DOMAIN,
             "update_settings",
             {
+                "entity_id": self.entity_id,
                 "max_idle": new_max_idle,
             },
             blocking=True,
@@ -302,6 +295,7 @@ class EinkWakeSensitivitySelect(EinkBaseSelect):
             DOMAIN,
             "update_settings",
             {
+                "entity_id": self.entity_id,
                 "idx_wake_sens": WAKE_SENSITIVITY_OPTIONS[option],
             },
             blocking=True,

@@ -6,7 +6,7 @@ request resets its idle timer and prevents sleep, causing severe battery drain.
 
 Instead of polling, we use a push-based model:
 - Services (upload, show_next, clear_screen, etc.) push fresh data after actions.
-- The BLE Wake button triggers a refresh after waking the device.
+- Refresh Info requests a snapshot and can wake the device.
 - Entities show the last known value when the device is offline.
 
 Callers may push fresh snapshots via async_set_updated_data() or trigger a

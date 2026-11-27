@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from io import BytesIO
 import logging
 import re
@@ -69,7 +69,6 @@ class RuntimeData:
     api_client: EinkCanvasApiClient
     coordinator: EinkCanvasDeviceInfoCoordinator
     device_info: dict[str, Any] | None = None
-    logs: list[dict[str, Any]] = field(default_factory=list)
     unsub_coordinator_listener: Callable[[], None] | None = None
 
 
@@ -95,7 +94,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version != 1:
         return False
-    if entry.minor_version >= 7:
+    if entry.minor_version >= 8:
         return True
 
     registry = er.async_get(hass)
@@ -104,13 +103,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if (
             entity.platform == DOMAIN
             and (
-                (entity.domain == Platform.BUTTON and entity.unique_id.endswith("_next_image"))
-                or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info", "_current_image")))
+                (entity.domain == Platform.BUTTON and entity.unique_id.endswith(("_next_image", "_bt_wake")))
+                or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info", "_current_image", "_logs")))
             )
         ):
             registry.async_remove(entity.entity_id)
     if entry.minor_version >= 3:
-        hass.config_entries.async_update_entry(entry, minor_version=7)
+        hass.config_entries.async_update_entry(entry, minor_version=8)
         return True
 
     data = dict(entry.data)
@@ -133,7 +132,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in entities:
         if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
             registry.async_remove(entity.entity_id)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=7)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=8)
     return True
 
 
@@ -222,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
         async_dispatcher_send(hass, signal)
 
     # Register services (only once, on first entry)
-    if not hass.services.has_service(DOMAIN, "sleep"):
+    if not hass.services.has_service(DOMAIN, "update_settings"):
         _register_services(hass)
 
     # Set up platforms
@@ -526,25 +525,6 @@ def _register_services(hass: HomeAssistant) -> None:
     # Per-entry helper functions
     # ---------------------------------------------------------------------------
 
-    def add_log(
-        hass: HomeAssistant,
-        entry: EinkCanvasConfigEntry,
-        message: str,
-        level: str = "info",
-    ) -> None:
-        """Add log entry for a specific entry."""
-        runtime_data = _get_runtime_data(hass, entry)
-        log_entry = {
-            "timestamp": datetime.now(),
-            "level": level,
-            "message": message,
-        }
-        runtime_data.logs.append(log_entry)
-        if len(runtime_data.logs) > 50:
-            runtime_data.logs.pop(0)
-        signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-        dispatcher_send(hass, signal)
-
     async def _download_bytes(hass: HomeAssistant, url: str) -> bytes:
         """Download bytes from a URL."""
         session = async_get_clientsession(hass)
@@ -637,73 +617,6 @@ def _register_services(hass: HomeAssistant) -> None:
     # Service handlers (iterate over targeted entries)
     # ---------------------------------------------------------------------------
 
-    async def handle_show_next(call: ServiceCall) -> None:
-        """Handle show next image service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.show_next()
-            if success:
-                add_log(hass, entry, "Successfully switched to next image")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                add_log(hass, entry, "Failed to switch to next image", "error")
-
-    async def handle_sleep(call: ServiceCall) -> None:
-        """Handle device sleep service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.sleep()
-            if success:
-                add_log(hass, entry, "Device entered sleep mode")
-            else:
-                add_log(hass, entry, "Device sleep failed", "error")
-
-    async def handle_reboot(call: ServiceCall) -> None:
-        """Handle device reboot service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.reboot()
-            if success:
-                add_log(hass, entry, "Device reboot command sent")
-            else:
-                add_log(hass, entry, "Device reboot failed", "error")
-
-    async def handle_clear_screen(call: ServiceCall) -> None:
-        """Handle clear screen service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.clear_screen()
-            if success:
-                add_log(hass, entry, "Screen cleared")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                add_log(hass, entry, "Clear screen failed", "error")
-
-    async def handle_whistle(call: ServiceCall) -> None:
-        """Handle keep alive service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.whistle()
-            if success:
-                add_log(hass, entry, "Keep alive signal sent")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                add_log(hass, entry, "Keep alive failed", "error")
-
     async def handle_update_settings(call: ServiceCall) -> None:
         """Handle update device settings service."""
         entries = _get_entries_from_service_call(hass, call)
@@ -717,8 +630,7 @@ def _register_services(hass: HomeAssistant) -> None:
             settings_data["idx_wake_sens"] = call.data["idx_wake_sens"]
 
         if not settings_data:
-            for entry in entries:
-                add_log(hass, entry, "No settings parameters provided", "warning")
+            _LOGGER.warning("No settings parameters provided")
             return
 
         for entry in entries:
@@ -726,7 +638,7 @@ def _register_services(hass: HomeAssistant) -> None:
             success = await runtime_data.api_client.update_settings(settings_data)
             if success:
                 settings_str = ", ".join([f"{k}: {v}" for k, v in settings_data.items()])
-                add_log(hass, entry, f"Device settings updated: {settings_str}")
+                _LOGGER.debug(f"Device settings updated: {settings_str}")
                 cached = runtime_data.device_info or {}
                 updated = {**cached, **settings_data}
                 runtime_data.device_info = updated
@@ -734,22 +646,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
                 dispatcher_send(hass, signal)
             else:
-                add_log(hass, entry, "Settings update failed", "error")
-
-    async def handle_refresh_device_info(call: ServiceCall) -> None:
-        """Handle refresh device info service."""
-        entries = _get_entries_from_service_call(hass, call)
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            device_info = await runtime_data.api_client.get_device_info(wake=True)
-            if device_info:
-                runtime_data.device_info = device_info
-                add_log(hass, entry, "Device info refreshed")
-                runtime_data.coordinator.async_set_updated_data(device_info)
-                signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-                dispatcher_send(hass, signal)
-            else:
-                add_log(hass, entry, "Failed to refresh device info", "error")
+                _LOGGER.error("Settings update failed")
 
     async def handle_upload_image_url(call: ServiceCall) -> None:
         """Download an image from a URL, upload to the device, optionally show immediately."""
@@ -764,7 +661,7 @@ def _register_services(hass: HomeAssistant) -> None:
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             if safe_filename != filename:
-                add_log(hass, entry, f"Filename sanitized: '{filename}' -> '{safe_filename}'", "warning")
+                _LOGGER.warning(f"Filename sanitized: '{filename}' -> '{safe_filename}'")
             try:
                 raw = await _download_bytes(hass, url)
                 screen_w, screen_h = await _get_screen_resolution(hass, entry)
@@ -776,7 +673,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     show_now=show_now,
                 )
                 if uploaded_path:
-                    add_log(hass, entry, f"Uploaded image from URL to {uploaded_path}")
+                    _LOGGER.debug(f"Uploaded image from URL to {uploaded_path}")
                     device_info = await runtime_data.api_client.get_device_info(wake=True)
                     if device_info:
                         runtime_data.device_info = device_info
@@ -784,10 +681,10 @@ def _register_services(hass: HomeAssistant) -> None:
                         signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
                         dispatcher_send(hass, signal)
                 else:
-                    add_log(hass, entry, f"Upload failed for URL image: {url}", "error")
+                    _LOGGER.error("Frame rejected the image upload")
             except Exception as err:
                 _LOGGER.exception("Error in upload_image_url service: %s", err)
-                add_log(hass, entry, f"Upload image URL failed: {err}", "error")
+                _LOGGER.error(f"Upload image URL failed: {err}")
 
     async def handle_upload_images_multi(call: ServiceCall) -> None:
         """Upload multiple images in one request via /image/uploadMulti."""
@@ -798,8 +695,7 @@ def _register_services(hass: HomeAssistant) -> None:
         images_in = call.data.get("images")
 
         if not images_in:
-            for entry in entries:
-                add_log(hass, entry, "Missing images for upload_images_multi", "error")
+            _LOGGER.error("Missing images for upload_images_multi")
             return
 
         if isinstance(images_in, dict):
@@ -807,8 +703,7 @@ def _register_services(hass: HomeAssistant) -> None:
         elif isinstance(images_in, list):
             images_list = images_in
         else:
-            for entry in entries:
-                add_log(hass, entry, "Field 'images' must be a list or an object", "error")
+            _LOGGER.error("Field 'images' must be a list or an object")
             return
 
         for entry in entries:
@@ -821,7 +716,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 try:
                     if not isinstance(item, dict):
                         skipped += 1
-                        add_log(hass, entry, f"upload_images_multi: item #{idx} is not an object", "warning")
+                        _LOGGER.warning(f"upload_images_multi: item #{idx} is not an object")
                         continue
 
                     item_filename = item.get("filename")
@@ -836,7 +731,7 @@ def _register_services(hass: HomeAssistant) -> None:
 
                     safe_item_filename = _sanitize_filename(str(item_filename))
                     if safe_item_filename != item_filename:
-                        add_log(hass, entry, f"upload_images_multi: filename sanitized: '{item_filename}' -> '{safe_item_filename}'", "warning")
+                        _LOGGER.warning(f"upload_images_multi: filename sanitized: '{item_filename}' -> '{safe_item_filename}'")
 
                     if item_url:
                         raw = await _download_bytes(hass, str(item_url))
@@ -845,7 +740,7 @@ def _register_services(hass: HomeAssistant) -> None:
                         raw = base64.b64decode(normalized, validate=True)
                     else:
                         skipped += 1
-                        add_log(hass, entry, f"upload_images_multi: item #{idx} missing 'url' or 'image_data'", "warning")
+                        _LOGGER.warning(f"upload_images_multi: item #{idx} missing 'url' or 'image_data'")
                         continue
 
                     jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
@@ -853,28 +748,28 @@ def _register_services(hass: HomeAssistant) -> None:
                 except Exception as err:
                     skipped += 1
                     _LOGGER.exception("upload_images_multi: failed to prepare item #%s: %s", idx, err)
-                    add_log(hass, entry, f"upload_images_multi: failed to prepare item #{idx}: {err}", "warning")
+                    _LOGGER.warning(f"upload_images_multi: failed to prepare item #{idx}: {err}")
 
             if not prepared:
-                add_log(hass, entry, "upload_images_multi: no valid images to upload", "error")
+                _LOGGER.error("upload_images_multi: no valid images to upload")
                 continue
 
             success = await runtime_data.api_client.upload_images_multi(prepared, gallery=gallery, override=override)
             if success:
-                add_log(hass, entry, f"Uploaded {len(prepared)} images via uploadMulti to gallery '{gallery}' (skipped={skipped})")
+                _LOGGER.debug(f"Uploaded {len(prepared)} images via uploadMulti to gallery '{gallery}' (skipped={skipped})")
                 try:
                     await runtime_data.coordinator.async_request_refresh()
                 except Exception:
                     _LOGGER.debug("Post-action refresh failed (device may be asleep)")
             else:
-                add_log(hass, entry, f"upload_images_multi failed for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})", "error")
+                _LOGGER.error(f"upload_images_multi failed for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})")
 
     async def handle_list_playlists(call: ServiceCall) -> dict[str, Any] | None:
         """List playlists via GET /playlist/list."""
         entry = _get_single_entry_from_service_call(hass, call)
         runtime_data = _get_runtime_data(hass, entry)
         playlists = await runtime_data.api_client.get_playlists()
-        add_log(hass, entry, f"Playlists: {len(playlists)}")
+        _LOGGER.debug(f"Playlists: {len(playlists)}")
         if SupportsResponse is not None:
             return {"playlists": playlists}
         return None
@@ -885,15 +780,15 @@ def _register_services(hass: HomeAssistant) -> None:
         runtime_data = _get_runtime_data(hass, entry)
         name = call.data.get("name")
         if not name:
-            add_log(hass, entry, "Missing name for get_playlist", "error")
+            _LOGGER.error("Missing name for get_playlist")
             return {"error": "missing name"} if SupportsResponse is not None else None
         playlist = await runtime_data.api_client.get_playlist(str(name))
         if playlist is None:
-            add_log(hass, entry, f"Get playlist failed: {name}", "error")
+            _LOGGER.error(f"Get playlist failed: {name}")
             if SupportsResponse is not None:
                 return {"name": str(name), "playlist": None}
             return None
-        add_log(hass, entry, f"Fetched playlist: {name}")
+        _LOGGER.debug(f"Fetched playlist: {name}")
         if SupportsResponse is not None:
             return {"name": str(name), "playlist": playlist}
         return None
@@ -903,7 +798,7 @@ def _register_services(hass: HomeAssistant) -> None:
         entry = _get_single_entry_from_service_call(hass, call)
         runtime_data = _get_runtime_data(hass, entry)
         galleries = await runtime_data.api_client.get_galleries()
-        add_log(hass, entry, f"Galleries: {len(galleries)}")
+        _LOGGER.debug(f"Galleries: {len(galleries)}")
         if SupportsResponse is not None:
             return {"galleries": galleries}
         return None
@@ -921,12 +816,12 @@ def _register_services(hass: HomeAssistant) -> None:
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             if safe_filename != filename:
-                add_log(hass, entry, f"Filename sanitized: '{filename}' -> '{safe_filename}'", "warning")
+                _LOGGER.warning(f"Filename sanitized: '{filename}' -> '{safe_filename}'")
 
             try:
                 raw = await _resolve_raw_image_bytes_from_service_field(hass, image_data_b64)
             except Exception as err:
-                add_log(hass, entry, f"Invalid image_data (expected base64 or URL): {err}", "error")
+                _LOGGER.error(f"Invalid image_data (expected base64 or URL): {err}")
                 continue
 
             try:
@@ -939,7 +834,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     show_now=show_now,
                 )
                 if uploaded_path:
-                    add_log(hass, entry, f"Uploaded image data to {uploaded_path}")
+                    _LOGGER.debug(f"Uploaded image data to {uploaded_path}")
                     device_info = await runtime_data.api_client.get_device_info(wake=True)
                     if device_info:
                         runtime_data.device_info = device_info
@@ -947,10 +842,10 @@ def _register_services(hass: HomeAssistant) -> None:
                         signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
                         dispatcher_send(hass, signal)
                 else:
-                    add_log(hass, entry, f"Upload failed for image data: {safe_filename}", "error")
+                    _LOGGER.error(f"Upload failed for image data: {safe_filename}")
             except Exception as err:
                 _LOGGER.exception("Error in upload_image_data service: %s", err)
-                add_log(hass, entry, f"Upload image data failed: {err}", "error")
+                _LOGGER.error(f"Upload image data failed: {err}")
 
     async def handle_upload_dithered_image_data(call: ServiceCall) -> None:
         """Upload dithered raw image data (advanced)."""
@@ -962,21 +857,20 @@ def _register_services(hass: HomeAssistant) -> None:
             normalized = "".join(str(dithered_b64).split())
             raw = base64.b64decode(normalized, validate=True)
         except Exception:
-            for entry in entries:
-                add_log(hass, entry, "Invalid base64 in dithered_image_data", "error")
+            _LOGGER.error("Invalid base64 in dithered_image_data")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.upload_dithered_image_data(raw, filename)
             if success:
-                add_log(hass, entry, f"Uploaded dithered image data: {filename}")
+                _LOGGER.debug(f"Uploaded dithered image data: {filename}")
                 try:
                     await runtime_data.coordinator.async_request_refresh()
                 except Exception:
                     _LOGGER.debug("Post-action refresh failed (device may be asleep)")
             else:
-                add_log(hass, entry, f"Dithered image data upload failed: {filename}", "error")
+                _LOGGER.error(f"Dithered image data upload failed: {filename}")
 
     async def handle_delete_image(call: ServiceCall) -> None:
         """Delete an image from a gallery."""
@@ -985,17 +879,16 @@ def _register_services(hass: HomeAssistant) -> None:
         gallery = call.data.get("gallery", "default")
 
         if not filename:
-            for entry in entries:
-                add_log(hass, entry, "Missing filename for delete_image", "error")
+            _LOGGER.error("Missing filename for delete_image")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.delete_image(filename, gallery=gallery)
             if success:
-                add_log(hass, entry, f"Deleted image: {gallery}/{filename}")
+                _LOGGER.debug(f"Deleted image: {gallery}/{filename}")
             else:
-                add_log(hass, entry, f"Delete image failed: {gallery}/{filename}", "error")
+                _LOGGER.error(f"Delete image failed: {gallery}/{filename}")
 
     async def handle_create_gallery(call: ServiceCall) -> None:
         """Create a gallery."""
@@ -1003,17 +896,16 @@ def _register_services(hass: HomeAssistant) -> None:
         name = call.data.get("name")
 
         if not name:
-            for entry in entries:
-                add_log(hass, entry, "Missing name for create_gallery", "error")
+            _LOGGER.error("Missing name for create_gallery")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.create_gallery(name)
             if success:
-                add_log(hass, entry, f"Created gallery: {name}")
+                _LOGGER.debug(f"Created gallery: {name}")
             else:
-                add_log(hass, entry, f"Create gallery failed: {name}", "error")
+                _LOGGER.error(f"Create gallery failed: {name}")
 
     async def handle_delete_gallery(call: ServiceCall) -> None:
         """Delete a gallery."""
@@ -1021,17 +913,16 @@ def _register_services(hass: HomeAssistant) -> None:
         name = call.data.get("name")
 
         if not name:
-            for entry in entries:
-                add_log(hass, entry, "Missing name for delete_gallery", "error")
+            _LOGGER.error("Missing name for delete_gallery")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.delete_gallery(name)
             if success:
-                add_log(hass, entry, f"Deleted gallery: {name}")
+                _LOGGER.debug(f"Deleted gallery: {name}")
             else:
-                add_log(hass, entry, f"Delete gallery failed: {name}", "error")
+                _LOGGER.error(f"Delete gallery failed: {name}")
 
     async def handle_show_playlist(call: ServiceCall) -> None:
         """Start playlist playback."""
@@ -1041,21 +932,20 @@ def _register_services(hass: HomeAssistant) -> None:
         dither = call.data.get("dither")
 
         if not playlist:
-            for entry in entries:
-                add_log(hass, entry, "Missing playlist for show_playlist", "error")
+            _LOGGER.error("Missing playlist for show_playlist")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.show_playlist(playlist, image=image, dither=dither)
             if success:
-                add_log(hass, entry, f"Started playlist: {playlist}")
+                _LOGGER.debug(f"Started playlist: {playlist}")
                 try:
                     await runtime_data.coordinator.async_request_refresh()
                 except Exception:
                     _LOGGER.debug("Post-action refresh failed (device may be asleep)")
             else:
-                add_log(hass, entry, f"Start playlist failed: {playlist}", "error")
+                _LOGGER.error(f"Start playlist failed: {playlist}")
 
     async def handle_put_playlist(call: ServiceCall) -> None:
         """Create/overwrite a playlist."""
@@ -1066,8 +956,7 @@ def _register_services(hass: HomeAssistant) -> None:
         items = call.data.get("items")
 
         if not name or not playlist_type or items is None:
-            for entry in entries:
-                add_log(hass, entry, "Missing required fields for put_playlist (name, type, items)", "error")
+            _LOGGER.error("Missing required fields for put_playlist (name, type, items)")
             return
 
         payload: dict[str, Any] = {
@@ -1082,9 +971,9 @@ def _register_services(hass: HomeAssistant) -> None:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.put_playlist(payload)
             if success:
-                add_log(hass, entry, f"Playlist created/updated: {name}")
+                _LOGGER.debug(f"Playlist created/updated: {name}")
             else:
-                add_log(hass, entry, f"Put playlist failed: {name}", "error")
+                _LOGGER.error(f"Put playlist failed: {name}")
 
     async def handle_delete_playlist(call: ServiceCall) -> None:
         """Delete a playlist."""
@@ -1092,29 +981,22 @@ def _register_services(hass: HomeAssistant) -> None:
         name = call.data.get("name")
 
         if not name:
-            for entry in entries:
-                add_log(hass, entry, "Missing name for delete_playlist", "error")
+            _LOGGER.error("Missing name for delete_playlist")
             return
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
             success = await runtime_data.api_client.delete_playlist(name)
             if success:
-                add_log(hass, entry, f"Deleted playlist: {name}")
+                _LOGGER.debug(f"Deleted playlist: {name}")
             else:
-                add_log(hass, entry, f"Delete playlist failed: {name}", "error")
+                _LOGGER.error(f"Delete playlist failed: {name}")
 
     # ---------------------------------------------------------------------------
     # Service registration
     # ---------------------------------------------------------------------------
 
     services: list[tuple[str, Any, dict, Any]] = [
-        ("show_next", handle_show_next, {}, None),
-        ("sleep", handle_sleep, {}, None),
-        ("reboot", handle_reboot, {}, None),
-        ("clear_screen", handle_clear_screen, {}, None),
-        ("whistle", handle_whistle, {}, None),
-        ("refresh_device_info", handle_refresh_device_info, {}, None),
         (
             "upload_image_url",
             handle_upload_image_url,

@@ -5,7 +5,6 @@ import asyncio
 import logging
 import os
 import time
-from datetime import datetime
 from io import BytesIO
 from typing import Any
 
@@ -124,7 +123,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         self._config_entry = config_entry
         self._host = host
         self._device_name = name
-        self._attr_name = "Media Player"
+        self._attr_name = None
         self._attr_unique_id = f"eink_display_{host}_media_player"
         self._attr_state = MediaPlayerState.ON
         self._attr_media_content_type = MediaType.IMAGE
@@ -239,22 +238,6 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             manufacturer="BLOOMIN8",
             model="E-Ink Canvas",
         )
-
-    @property
-    def extra_state_attributes(self) -> dict:
-        """Return additional state attributes."""
-        if not self._device_info:
-            return {}
-
-        return {
-            "device_name": self._device_info.get("name"),
-            "current_image": self._device_info.get("image", "").split("/")[-1] if self._device_info.get("image") else "None",
-            "battery_level": f"{self._device_info.get('battery', 0)}%",
-            "wifi_network": self._device_info.get("sta_ssid"),
-            "ip_address": self._device_info.get("sta_ip"),
-            "gallery": self._device_info.get("gallery"),
-            "screen_resolution": f"{self._device_info.get('width', 0)}x{self._device_info.get('height', 0)}",
-        }
 
     @property
     def media_image_url(self) -> str | None:
@@ -412,32 +395,12 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         runtime_data = self._config_entry.runtime_data
         self._apply_device_info(self.coordinator.data or runtime_data.device_info, notify=False)
 
-    async def async_turn_on(self) -> None:
-        """Turn on the device (send whistle)."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "whistle",
-            {},
-            blocking=True,
-        )
-
-    async def async_turn_off(self) -> None:
-        """Turn off the device (sleep)."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "sleep",
-            {},
-            blocking=True,
-        )
-
     async def async_media_next_track(self) -> None:
         """Play next track (show next image)."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "show_next",
-            {"entity_id": self.entity_id},
-            blocking=True,
-        )
+        runtime = self._config_entry.runtime_data
+        if not await runtime.api_client.show_next():
+            raise HomeAssistantError("Could not advance to the next image")
+        await runtime.coordinator.async_request_refresh()
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs) -> None:
         """Play media - show image using /show API."""
@@ -450,7 +413,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
         try:
             # Add log
-            await self._add_log(f"Playing media: {media_id}")
+            _LOGGER.debug(f"Playing media: {media_id}")
 
             # Handle media source resolution first
             if media_source.is_media_source_id(media_id):
@@ -466,29 +429,29 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 await self._async_fetch_device_info()
 
             if self._screen_width is None or self._screen_height is None:
-                await self._add_log("Failed to detect screen resolution", "error")
+                _LOGGER.error("Failed to detect screen resolution")
                 return
 
             # Guard clause: Handle gallery images directly
             if media_id.startswith("/gallerys/"):
                 success = await api_client.show_image(media_id)
                 if success:
-                    await self._add_log(f"Successfully displayed image via /show API: {media_id}")
+                    _LOGGER.debug(f"Successfully displayed image via /show API: {media_id}")
                 else:
-                    await self._add_log(f"Failed to show image: {media_id}", "error")
+                    _LOGGER.error(f"Failed to show image: {media_id}")
                 await self._async_fetch_device_info()
                 return
 
             # Handle external images - upload and show
             image_data = await self._load_image_data(media_id)
             if not image_data:
-                await self._add_log(f"Failed to load image: {media_id}", "error")
+                _LOGGER.error(f"Failed to load image: {media_id}")
                 raise HomeAssistantError(f"Failed to load image: {media_id}")
 
             # Process image for e-ink display
             processed_image_data = await self._process_image(image_data)
             if not processed_image_data:
-                await self._add_log("Failed to process image", "error")
+                _LOGGER.error("Failed to process image")
                 raise HomeAssistantError("Failed to process image")
 
             # Generate filename and upload
@@ -496,23 +459,23 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             gallery = "default"
             uploaded_path = await api_client.upload_image(processed_image_data, filename, gallery=gallery)
             if not uploaded_path:
-                await self._add_log(f"Upload failed: {filename}", "error")
+                _LOGGER.error(f"Upload failed: {filename}")
                 raise HomeAssistantError(f"Upload failed: {filename}")
 
-            await self._add_log(f"Successfully uploaded image: {uploaded_path}")
+            _LOGGER.debug(f"Successfully uploaded image: {uploaded_path}")
 
             # Show the uploaded image - use play_type=0 (single image mode)
             success = await api_client.show_image_by_name(filename, gallery, play_type=0)
             if success:
-                await self._add_log(f"Successfully displayed uploaded image: {filename}")
+                _LOGGER.debug(f"Successfully displayed uploaded image: {filename}")
             else:
-                await self._add_log(f"Failed to show uploaded image: {filename}", "error")
+                _LOGGER.error(f"Failed to show uploaded image: {filename}")
 
             # Refresh device info
             await self._async_fetch_device_info()
 
         except Exception as err:
-            await self._add_log(f"Error playing media: {str(err)}", "error")
+            _LOGGER.error(f"Error playing media: {str(err)}")
             _LOGGER.exception("Error playing media: %s", err)
             if isinstance(err, HomeAssistantError):
                 raise
@@ -874,14 +837,3 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             can_expand=True,
             children=children,
         )
-
-    async def _add_log(self, message: str, level: str = "info") -> None:
-        """Add log entry."""
-        runtime_data = self._config_entry.runtime_data
-        runtime_data.logs.append({
-            "timestamp": datetime.now(),
-            "level": level,
-            "message": message,
-        })
-        if len(runtime_data.logs) > 50:
-            runtime_data.logs.pop(0)

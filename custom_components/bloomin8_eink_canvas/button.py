@@ -1,34 +1,15 @@
 """Support for BLOOMIN8 E-Ink Canvas buttons."""
 from __future__ import annotations
 
-import asyncio
-import logging
-
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components import bluetooth
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_NAME, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 
-from .const import (
-    DOMAIN,
-    DEFAULT_NAME,
-    CONF_MAC_ADDRESS,
-    POST_WAKE_REFRESH_TIMEOUT_SECONDS,
-    POST_WAKE_INITIAL_DELAY_SECONDS,
-)
-from .ble_wake import async_ble_wake
-
-_LOGGER = logging.getLogger(__name__)
-
-
-def _ble_wake_possible(hass: HomeAssistant) -> bool:
-    return "bluetooth" in hass.config.components and any(
-        isinstance(scanner, bluetooth.BaseHaRemoteScanner) and scanner.connectable
-        for scanner in bluetooth.async_current_scanners(hass)
-    )
+from .const import DEFAULT_NAME, DOMAIN
 
 
 async def async_setup_entry(
@@ -39,7 +20,6 @@ async def async_setup_entry(
     """Set up the BLOOMIN8 E-Ink Canvas buttons."""
     host = config_entry.data[CONF_HOST]
     name = config_entry.data.get(CONF_NAME, DEFAULT_NAME)
-    mac_address = (config_entry.data.get(CONF_MAC_ADDRESS) or "").strip()
 
     buttons = [
         EinkSleepButton(hass, config_entry, host, name),
@@ -49,19 +29,7 @@ async def async_setup_entry(
         EinkRefreshButton(hass, config_entry, host, name),
     ]
 
-    # Optional BLE wake button
-    # Only expose if:
-    # - a Bluetooth MAC address is configured
-    # - Home Assistant has Bluetooth/BLE proxy support available
-    if mac_address and _ble_wake_possible(hass):
-        buttons.append(EinkBluetoothWakeButton(hass, config_entry, host, name, mac_address))
-    elif mac_address:
-        _LOGGER.debug(
-            "Not creating Wake (Bluetooth) button for %s: no connectable Bluetooth proxy available in Home Assistant",
-            host,
-        )
-
-    async_add_entities(buttons, True)
+    async_add_entities(buttons)
 
 
 class EinkBaseButton(ButtonEntity):
@@ -100,12 +68,8 @@ class EinkSleepButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "sleep",
-            {"entity_id": self.entity_id},
-            blocking=True,
-        )
+        if not await self._config_entry.runtime_data.api_client.sleep():
+            raise HomeAssistantError("Frame sleep command failed")
 
 
 class EinkRebootButton(EinkBaseButton):
@@ -121,12 +85,8 @@ class EinkRebootButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "reboot",
-            {},
-            blocking=True,
-        )
+        if not await self._config_entry.runtime_data.api_client.reboot():
+            raise HomeAssistantError("Frame reboot command failed")
 
 
 class EinkClearScreenButton(EinkBaseButton):
@@ -142,16 +102,13 @@ class EinkClearScreenButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "clear_screen",
-            {"entity_id": self.entity_id},
-            blocking=True,
-        )
+        if not await self._config_entry.runtime_data.api_client.clear_screen():
+            raise HomeAssistantError("Frame clear screen command failed")
+        await self._config_entry.runtime_data.coordinator.async_request_refresh()
 
 
 class EinkWhistleButton(EinkBaseButton):
-    """Button to send whistle (wake up)."""
+    """Send a keep-alive request to delay inactivity sleep."""
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
         """Initialize the button."""
@@ -163,12 +120,8 @@ class EinkWhistleButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "whistle",
-            {"entity_id": self.entity_id},
-            blocking=True,
-        )
+        if not await self._config_entry.runtime_data.api_client.whistle():
+            raise HomeAssistantError("Frame whistle command failed")
 
 
 class EinkRefreshButton(EinkBaseButton):
@@ -184,91 +137,8 @@ class EinkRefreshButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "refresh_device_info",
-            {},
-            blocking=True,
-        )
-
-
-class EinkBluetoothWakeButton(EinkBaseButton):
-    """Button to wake the device via Bluetooth Low Energy (BLE)."""
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        config_entry: ConfigEntry,
-        host: str,
-        device_name: str,
-        mac_address: str,
-    ) -> None:
-        """Initialize the button."""
-        super().__init__(hass, config_entry, host, device_name)
-        self._mac = mac_address
-        self._attr_name = "Wake (Bluetooth)"
-        self._attr_unique_id = f"eink_display_{host}_bt_wake"
-        self._attr_icon = "mdi:bluetooth-connect"
-
-    async def async_press(self) -> None:
-        """Handle the button press."""
-        result = await async_ble_wake(self.hass, self._mac)
-        if result.ok:
-            _LOGGER.info("BLE wake signal sent successfully")
-        else:
-            # Best-effort: still attempt a refresh below.
-            _LOGGER.warning(
-                "BLE wake failed for %s (%s)",
-                self._mac,
-                result.error or "unknown error",
-            )
-        
-        # Always try to refresh device info after wake attempt.
-        # The device might have been woken by user touch or another service,
-        # so we try even if BLE wake failed.
-        await self._refresh_device_info_after_wake()
-
-    async def _refresh_device_info_after_wake(self) -> None:
-        """Attempt to refresh device info after BLE wake with short timeout.
-        
-        Uses a shorter timeout than normal polling to quickly detect if device
-        woke up without blocking too long if it didn't.
-        """
-        # Give the device time to bring up Wi‑Fi/HTTP after the BLE wake pulse.
-        # Without this, the first HTTP attempt often fails with connection errors
-        # or timeouts, which is expected but noisy in debug logs.
-        await asyncio.sleep(POST_WAKE_INITIAL_DELAY_SECONDS)
-        
-        try:
-            runtime_data = self._config_entry.runtime_data
-            api_client = runtime_data.api_client
-            coordinator = runtime_data.coordinator
-
-            max_attempts = 3
-            for attempt in range(1, max_attempts + 1):
-                device_info = await api_client.get_device_info(
-                    wake=True,
-                    timeout=POST_WAKE_REFRESH_TIMEOUT_SECONDS,
-                )
-
-                if device_info:
-                    runtime_data.device_info = device_info
-                    coordinator.async_set_updated_data(device_info)
-                    _LOGGER.debug(
-                        "Device info refreshed after BLE wake (attempt %s/%s)",
-                        attempt,
-                        max_attempts,
-                    )
-                    return
-
-                if attempt < max_attempts:
-                    await asyncio.sleep(2)
-
-            _LOGGER.debug(
-                "Device did not respond after BLE wake (still offline/asleep?)"
-            )
-        except Exception as err:
-            _LOGGER.debug(
-                "Failed to refresh device info after BLE wake: %s",
-                err,
-            )
+        runtime = self._config_entry.runtime_data
+        info = await runtime.api_client.get_device_info(wake=True)
+        if info is None:
+            raise HomeAssistantError("Could not refresh frame information")
+        runtime.coordinator.async_set_updated_data(info)

@@ -1,57 +1,3 @@
-show_next:
-  name: Show Next Image
-  description: Display the next image in the current gallery or playlist
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
-sleep:
-  name: Sleep Device
-  description: Put the device into sleep mode
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
-reboot:
-  name: Reboot Device
-  description: Restart the device
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
-clear_screen:
-  name: Clear Screen
-  description: Clear the display screen
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
-whistle:
-  name: Whistle (Wake Up)
-  description: Send a whistle signal to wake up or keep the device active
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
-refresh_device_info:
-  name: Refresh Device Info
-  description: Refresh and update device information
-  target:
-    entity:
-      domain: media_player
-      integration: bloomin8_eink_canvas
-  fields: {}
-
 update_settings:
   name: Update Device Settings
   description: Update device configuration settings
@@ -77,8 +23,6 @@ update_settings:
       description: >
         Device setting: maximum time the Canvas can be idle before going to sleep.
         Tip: very low values (e.g. 10–30 seconds) can make the device fall asleep between Home Assistant actions.
-        Note: if the integration option "enable_polling" is enabled, the polling interval is
-        automatically chosen to be larger than this value (so polling should not prevent sleep).
       required: true
       default: 300
       example: 300

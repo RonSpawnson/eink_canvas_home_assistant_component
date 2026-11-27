@@ -63,39 +63,3 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
         except (TypeError, ValueError):
             idle = 0
         return idle <= 0 or (dt_util.utcnow() - last_ok).total_seconds() <= idle + 5
-
-    @property
-    def extra_state_attributes(self) -> dict | None:
-        """Return device attributes."""
-        device_info = self.coordinator.data or self._entry.runtime_data.device_info
-        if not device_info:
-            return None
-
-        if self.coordinator.last_update_success:
-            return {
-                "device_name": device_info.get("name"),
-                "firmware_version": device_info.get("version"),
-                "board_model": device_info.get("board_model"),
-                "screen_model": device_info.get("screen_model"),
-                "network_type": device_info.get("network_type"),
-                "wifi_ssid": device_info.get("sta_ssid"),
-                "ip_address": device_info.get("sta_ip"),
-                "resolution": f"{device_info.get('width', 0)}x{device_info.get('height', 0)}",
-                "screen_width": device_info.get("width", 0),
-                "screen_height": device_info.get("height", 0),
-                "sleep_duration": device_info.get("sleep_duration"),
-                "max_idle": device_info.get("max_idle"),
-                "gallery": device_info.get("gallery"),
-                "playlist": device_info.get("playlist"),
-                "play_type": device_info.get("play_type"),
-            }
-        else:
-            # Offline: show last known attributes with note
-            return {
-                "device_name": device_info.get("name"),
-                "firmware_version": device_info.get("version"),
-                "board_model": device_info.get("board_model"),
-                "screen_model": device_info.get("screen_model"),
-                "last_known_battery": device_info.get("battery"),
-                "note": "Device is asleep or unreachable",
-            }

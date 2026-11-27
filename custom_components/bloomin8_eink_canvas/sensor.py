@@ -16,7 +16,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
  
-from .runtime_updates import connect_device_info_updated
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -51,9 +50,6 @@ async def async_setup_entry(
         EinkScreenResolutionSensor(coordinator, hass, config_entry, host, name),
     ]
     async_add_entities(coordinator_sensors, False)
-
-    # Non-coordinator sensor: safe to update before add (no network I/O).
-    async_add_entities([EinkLogSensor(hass, config_entry, host, name)], True)
 
 
 class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
@@ -228,115 +224,10 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
     def _handle_coordinator_update(self) -> None:
         device_info = self._device_info_snapshot() or {}
         free_size = device_info.get("free_size")
-        total_size = device_info.get("total_size")
         self._attr_native_value = None
-        self._attr_extra_state_attributes = {}
         if device_info.get("fs_ready") is not False and type(free_size) is int and free_size >= 0:
             self._attr_native_value = free_size
-            if type(total_size) is int and total_size >= free_size and total_size > 0:
-                used_size = total_size - free_size
-                usage_percent = round((used_size / total_size) * 100, 1)
-                
-                # Convert bytes to appropriate units for display
-                def format_bytes(bytes_val):
-                    if bytes_val >= 1024**3:  # GB
-                        return f"{round(bytes_val / (1024**3), 2)} GB"
-                    elif bytes_val >= 1024**2:  # MB
-                        return f"{round(bytes_val / (1024**2), 1)} MB"
-                    elif bytes_val >= 1024:  # KB
-                        return f"{round(bytes_val / 1024, 1)} KB"
-                    else:
-                        return f"{bytes_val} B"
-                
-                used_formatted = format_bytes(used_size)
-                total_formatted = format_bytes(total_size)
-                
-                self._attr_extra_state_attributes = {
-                    "usage_percentage": usage_percent,
-                    "used_size_bytes": used_size,
-                    "total_size_bytes": total_size,
-                    "free_size_bytes": free_size,
-                    "used_formatted": used_formatted,
-                    "total_formatted": total_formatted,
-                    "free_formatted": format_bytes(free_size),
-                    "fs_ready": device_info.get("fs_ready", False),
-                    "storage_status": "healthy" if usage_percent < 90 else "warning" if usage_percent < 95 else "critical",
-                }
-
         super()._handle_coordinator_update()
-
-
-class EinkLogSensor(SensorEntity):
-    """Log sensor."""
-
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the sensor."""
-        self.hass = hass
-        self._config_entry = config_entry
-        self._host = host
-        self._device_name = device_name
-        self._attr_has_entity_name = True
-        self._attr_name = "Logs"
-        self._attr_unique_id = f"eink_display_{host}_logs"
-        self._attr_icon = "mdi:text-box"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_should_poll = False
-        self._unsub_dispatcher = None
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        self._unsub_dispatcher = connect_device_info_updated(
-            self.hass,
-            entry_id=self._config_entry.entry_id,
-            callback=self._handle_runtime_data_updated,
-        )
-
-    async def async_will_remove_from_hass(self) -> None:
-        if self._unsub_dispatcher is not None:
-            self._unsub_dispatcher()
-            self._unsub_dispatcher = None
-        await super().async_will_remove_from_hass()
-
-    @callback
-    def _handle_runtime_data_updated(self) -> None:
-        # Thread-safety: callback may be invoked from outside the event loop.
-        # Force a refresh so async_update() runs and recomputes attributes.
-        self.schedule_update_ha_state(True)
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._host)},
-            name=self._device_name,
-            manufacturer="BLOOMIN8",
-            model="E-Ink Canvas",
-        )
-
-    async def async_update(self) -> None:
-        """Update sensor state."""
-        runtime_data = self._config_entry.runtime_data
-        logs = runtime_data.logs
-
-        if logs:
-            latest_log = logs[-1]
-            self._attr_native_value = latest_log["message"]
-
-            # Show recent 10 logs in attributes
-            recent_logs = logs[-10:] if len(logs) > 10 else logs
-            log_history = []
-            for log in recent_logs:
-                timestamp = log["timestamp"].strftime("%H:%M:%S")
-                log_history.append(f"[{timestamp}] {log['level'].upper()}: {log['message']}")
-
-            self._attr_extra_state_attributes = {
-                "latest_level": latest_log["level"],
-                "latest_timestamp": latest_log["timestamp"].isoformat(),
-                "total_logs": len(logs),
-                "recent_logs": log_history,
-            }
-        else:
-            self._attr_native_value = "No logs"
-            self._attr_extra_state_attributes = {}
 
 
 class EinkWifiSSIDSensor(EinkBaseCoordinatorSensor):
@@ -355,13 +246,8 @@ class EinkWifiSSIDSensor(EinkBaseCoordinatorSensor):
         device_info = self._device_info_snapshot()
         if device_info:
             self._attr_native_value = device_info.get("sta_ssid", "Unknown")
-            self._attr_extra_state_attributes = {
-                "ip_address": device_info.get("sta_ip"),
-                "network_type": device_info.get("network_type"),
-            }
         else:
             self._attr_native_value = "Offline"
-            self._attr_extra_state_attributes = {}
         super()._handle_coordinator_update()
 
 
@@ -383,25 +269,8 @@ class EinkScreenResolutionSensor(EinkBaseCoordinatorSensor):
             width = device_info.get("width", 0)
             height = device_info.get("height", 0)
 
-            # Determine canvas model based on resolution
-            canvas_model = "Unknown"
-            if width == 480 and height == 800:
-                canvas_model = "7.3\" Canvas"
-            elif width == 1200 and height == 1600:
-                canvas_model = "13.3\" Canvas"
-            elif width == 2160 and height == 3060:
-                canvas_model = "28.5\" Canvas"
-
             self._attr_native_value = f"{width}x{height}"
-            self._attr_extra_state_attributes = {
-                "width": width,
-                "height": height,
-                "canvas_model": canvas_model,
-                "screen_model": device_info.get("screen_model", "Unknown"),
-                "aspect_ratio": f"{width}:{height}",
-            }
         else:
             self._attr_native_value = "Unknown"
-            self._attr_extra_state_attributes = {} 
 
         super()._handle_coordinator_update()
