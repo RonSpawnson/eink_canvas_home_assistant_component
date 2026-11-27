@@ -72,11 +72,18 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             service_uuids=[],
             manufacturer_data={319: bytes(6) + b"BATT0280"},
         )
+        self.flow.hass.config.components = {"bluetooth"}
+        scan = self.enterContext(
+            patch.object(flow.bluetooth, "async_request_active_scan", create=True)
+        )
         result = await self.flow.async_step_bluetooth(advertisement)
         self.assertEqual(result["step_id"], "bluetooth_confirm")
+        self.assertEqual(result["description_placeholders"], {"name": "Kitchen"})
+        self.wake.assert_not_awaited()
         self.read.assert_not_awaited()
 
         result = await self.flow.async_step_bluetooth_confirm({})
+        scan.assert_not_called()
         self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
         self.assertEqual(result["data"]["host"], HOST)
 

@@ -39,7 +39,7 @@ The manual way (if you like living on the edge): -->
 2.  Click `Add Integration` and search for `BLOOMIN8`.
 3.  Choose a frame from the Bluetooth scan, or enter its IP address manually.
 
-You can also start from a Bluetooth discovery card. Home Assistant wakes the selected frame through a Bluetooth proxy and reads its Wi-Fi address. If the local connection fails, you can edit the address and retry.
+From a Bluetooth discovery card, confirm the frame name to start setup. Home Assistant wakes the selected frame through a Bluetooth proxy and reads its Wi-Fi address. If the local connection fails, you can edit the address and retry.
 
 Open the integration's options to change image orientation, fill mode, or background color.
 

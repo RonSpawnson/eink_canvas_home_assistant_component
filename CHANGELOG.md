@@ -8,6 +8,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Frame setup
+- Show the frame name when confirming Bluetooth discovery.
 - Discover frames whose Bluetooth proxy reports the Device Information UUID in service data.
 - Request an active Bluetooth scan when setup opens. Select a frame to read its IP address through a proxy, or enter the address manually.
 - Keep the reported IP address in the setup form if the frame fails to connect.

@@ -146,7 +146,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is None:
-            return self.async_show_form(step_id="bluetooth_confirm", data_schema=vol.Schema({}))
+            return self.async_show_form(
+                step_id="bluetooth_confirm",
+                data_schema=vol.Schema({}),
+                description_placeholders={"name": self.context["title_placeholders"]["name"]},
+            )
         return await self._wake_and_discover()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
