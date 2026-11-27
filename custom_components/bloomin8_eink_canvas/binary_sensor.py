@@ -48,11 +48,18 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
     def available(self) -> bool:
         address = self._entry.data.get(CONF_MAC_ADDRESS)
         if address and "bluetooth" in self.hass.config.components:
-            return bluetooth.async_address_present(self.hass, address, connectable=False)
+            if bluetooth.async_address_present(self.hass, address, connectable=False):
+                return True
+            # Without a BLE sighting, even a frame configured to stay awake
+            # needs recent Wi-Fi evidence.
+            return self._http_reachable(default_window=timedelta(minutes=5)) is True
         return self.coordinator.data is not None or self._entry.runtime_data.device_info is not None
 
     @property
     def is_on(self) -> bool | None:
+        return self._http_reachable(default_window=None)
+
+    def _http_reachable(self, *, default_window: timedelta | None) -> bool | None:
         if self.coordinator.data is None or not self.coordinator.last_update_success:
             return False
         last_ok = self.coordinator.last_successful_update
@@ -62,4 +69,5 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
             idle = int(self.coordinator.data.get("max_idle") or 0)
         except (TypeError, ValueError):
             idle = 0
-        return idle <= 0 or (dt_util.utcnow() - last_ok).total_seconds() <= idle + 5
+        window = timedelta(seconds=idle + 5) if idle > 0 else default_window
+        return window is None or dt_util.utcnow() - last_ok <= window

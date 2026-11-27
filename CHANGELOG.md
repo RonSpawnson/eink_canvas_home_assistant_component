@@ -15,7 +15,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.
-- Connectivity replaces the Device Info sensor. Update automations to use the new binary sensor. Bluetooth presence determines availability when Bluetooth tracking is enabled.
+- Connectivity replaces the Device Info sensor. Update automations to use the new binary sensor. Bluetooth presence or recent successful Wi-Fi contact keeps the sensor available when Bluetooth tracking is enabled.
 - Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
 
 ### Frame controls

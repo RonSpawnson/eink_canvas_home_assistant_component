@@ -27,6 +27,15 @@ class ConnectivityTests(TestCase):
             self.assertTrue(sensor.available)
             present.return_value = False
             self.assertFalse(sensor.available)
+            coordinator.last_successful_update = dt_util.utcnow()
+            self.assertTrue(sensor.available)
+            self.assertTrue(sensor.is_on)
+            coordinator.last_update_success = False
+            self.assertFalse(sensor.available)
+            coordinator.last_update_success = True
+            coordinator.data = {"max_idle": -1}
+            coordinator.last_successful_update -= timedelta(minutes=6)
+            self.assertFalse(sensor.available)
             present.assert_called_with(sensor.hass, entry.data["mac_address"], connectable=False)
         sensor.hass.config.components.clear()
         self.assertTrue(sensor.available)

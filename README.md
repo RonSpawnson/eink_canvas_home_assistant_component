@@ -94,7 +94,7 @@ An on-demand refresh wakes a sleeping frame through a Bluetooth proxy when avail
 
 **Status not updating?**
   * Make sure your device is awake.
-  * The **Connectivity** binary sensor turns on after local API contact and off after a failed check or the idle timeout. With Bluetooth tracking, it becomes unavailable when Home Assistant loses the frame’s advertisement.
+  * The **Connectivity** binary sensor turns on after local API contact and off after a failed check or the idle timeout. With Bluetooth tracking, a recent successful Wi-Fi response keeps it available even when no scanner sees the frame. Without a positive idle timeout, that fallback lasts five minutes.
   * Restart the integration (or HA itself).
 
 **Still stuck? Enable debug logs.** Add this to your `configuration.yaml`:
