@@ -8,7 +8,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Frame controls
-- Find Sleep, Whistle, and Clear Screen under Configuration on the device page.
+- Find Storage, Sleep, Whistle, and Clear Screen under Configuration on the device page.
 - Use the media player’s Next track action to advance the frame. Update automations that pressed the removed Next Image button.
 
 ### Frame setup

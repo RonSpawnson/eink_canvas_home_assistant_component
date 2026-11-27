@@ -101,7 +101,7 @@ Here are some ideas our team cooked up:
   * **Weather Display:** Show a sunny image when it's nice out, or a rainy one when it's gloomy.
   * **Evening Wind-down:** Switch to calm, minimalist art when your "Goodnight" scene runs.
   * **Smart Sleep:** Automatically adjust sleep duration based on season or schedule.
-  * **Storage Monitoring:** Get notified when storage is running low.
+  * **Storage Monitoring:** Find the Storage sensor under Configuration on the device page.
   * **Auto-refresh:** If you enable polling, Home Assistant can periodically refresh device info to keep status current.
 
 -----
