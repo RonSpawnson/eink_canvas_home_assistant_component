@@ -285,14 +285,10 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             runtime_data = self._config_entry.runtime_data
             api_client = runtime_data.api_client
 
-            # By default we do not want UI image refreshes to keep the device awake.
-            # However, if the user explicitly enabled BLE auto-wake, we allow an
-            # "auto" wake here so the UI can still show the current image when
-            # the device is asleep.
             _LOGGER.debug(
                 "Fetching media image from device for HA proxy (path=%s)", image_path
             )
-            image_bytes = await api_client.get_image_bytes(image_path, wake=None)
+            image_bytes = await api_client.get_image_bytes(image_path, wake=False)
 
             if not image_bytes:
                 # If the device is asleep/offline, returning the last cached

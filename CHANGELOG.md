@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Dashboard artwork
+- Opening the dashboard leaves a sleeping frame asleep, including after a Home Assistant restart.
+
 ### Media browser
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
 

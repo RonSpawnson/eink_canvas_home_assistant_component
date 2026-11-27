@@ -41,6 +41,30 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             api.show_next.assert_awaited_once_with()
             hass.services.async_call.assert_not_called()
 
+    async def test_dashboard_artwork_leaves_sleeping_frame_asleep(self):
+        api = AsyncMock()
+        entry = Mock()
+        entry.runtime_data.api_client = api
+        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
+        path = "/gallerys/default/photo.jpg"
+        player._apply_device_info({"image": path}, notify=False)
+
+        api.get_image_bytes.return_value = None
+        self.assertIsNone(await player.async_get_media_image())
+        api.get_image_bytes.assert_awaited_once_with(path, wake=False)
+
+        api.get_image_bytes.return_value = b"photo"
+        artwork = await player.async_get_media_image()
+        self.assertEqual(artwork, (b"photo", "image/jpeg"))
+        api.get_image_bytes.reset_mock()
+        self.assertEqual(await player.async_get_media_image(), artwork)
+        api.get_image_bytes.assert_not_awaited()
+
+        player._media_image_cache_fetched_at -= 61
+        api.get_image_bytes.return_value = None
+        self.assertEqual(await player.async_get_media_image(), artwork)
+        api.get_image_bytes.assert_awaited_once_with(path, wake=False)
+
     async def test_selects_include_their_entity_target(self):
         hass = Mock()
         hass.services.async_call = AsyncMock()
