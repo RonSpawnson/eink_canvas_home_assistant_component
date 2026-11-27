@@ -71,7 +71,7 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
 
 These are Home Assistant core services (not `bloomin8_eink_canvas.*`), but they work well with this integration:
 
-  * `media_player.media_next_track`: Advance the selected frame to the next image in its gallery or playlist.
+  * `media_player.media_next_track`: Advance a playlist or gallery slideshow. The Next control is hidden in single-image mode.
   * `media_player.play_media`: Send an image to the Canvas via the media player entity.
   * `button.press`: Press button entities exposed by the integration (e.g., Sleep, Refresh Info, Wake Bluetooth).
 

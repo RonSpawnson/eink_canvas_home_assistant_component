@@ -17,7 +17,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ### Frame controls
 - Free storage reports a numeric measurement in MB. Update templates that parsed the old Storage state.
 - Find Storage, Sleep, Whistle, and Clear Screen under Configuration on the device page.
-- Use the media player’s Next track action to advance the frame. Update automations that pressed the removed Next Image button.
+- The media player offers Next track during playlist or gallery slideshow playback. Update automations that pressed the removed Next Image button.
 
 ### Frame setup
 - Retry the local connection for up to 10 seconds while a selected frame wakes up.

@@ -103,11 +103,12 @@ async def async_setup_entry(
 class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     """BLOOMIN8 E-Ink Canvas media player for displaying images."""
 
-    _attr_supported_features = (
-        MediaPlayerEntityFeature.PLAY_MEDIA |
-        MediaPlayerEntityFeature.BROWSE_MEDIA |
-        MediaPlayerEntityFeature.NEXT_TRACK
-    )
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        features = MediaPlayerEntityFeature.PLAY_MEDIA | MediaPlayerEntityFeature.BROWSE_MEDIA
+        if self._device_info and self._device_info.get("play_type") in (1, 2):
+            features |= MediaPlayerEntityFeature.NEXT_TRACK
+        return features
 
     def __init__(
         self,
