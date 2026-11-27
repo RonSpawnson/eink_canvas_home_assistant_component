@@ -15,25 +15,9 @@ Use it to:
 
   * Wake the device up with Bluetooth (super useful when it's being sleepy).
   * Connect it to your WiFi network.
-  * **Grab the IP address.** You'll need this.
+  * Keep the IP address handy for manual setup.
 
-### Optional: Bluetooth wake in Home Assistant (recommended for Deep Sleep)
-
-If your Canvas often sleeps (Deep Sleep) or is not reachable via IP right away, you can optionally set up Bluetooth wake inside Home Assistant:
-
-  * **BLE Wake Button (optional):** If you configure the device's Bluetooth MAC address, Home Assistant will expose a **Wake (Bluetooth)** button entity.
-  * **Auto-wake before HTTP actions (optional):** Enable `ble_auto_wake` to let the integration try a best-effort BLE wake **before sending HTTP API commands**.
-
-Notes:
-
-  * If you set the device's **Max Idle Time** very low (e.g. **10 seconds**), the Canvas may fall asleep between Home Assistant actions and UI interactions. In this case even with BLE wake actions could take long.
-
-Requirements:
-
-  * Home Assistant Bluetooth (local adapter) **or** ESPHome Bluetooth proxies
-  * A connectable BLE device in Home Assistant's Bluetooth cache
-
-Tip: The Mobile App Bluetooth wake is still useful as a quick fallback if you just need to wake it once.
+Home Assistant wakes an offline frame before an action when a connectable Bluetooth adapter or proxy is in range. Background refreshes let the frame sleep.
 
 ### 2\. Install the Integration
 
@@ -53,15 +37,11 @@ The manual way (if you like living on the edge): -->
 
 1.  Go to `Settings` \> `Devices & Services`.
 2.  Click `Add Integration` and search for `BLOOMIN8`.
-3.  Choose one of the setup paths:
+3.  Choose network discovery or enter the frame's IP address. Setup reads the name and Bluetooth address from the frame.
 
-    - **Discover (mDNS)** (recommended): Home Assistant will scan your LAN for devices advertising `_http._tcp` and then **verify candidates via `GET /deviceInfo`**.
-      This is intentionally strict because `_http._tcp` is very generic.
-    - **Manual**: Enter the Canvas IP address you noted down earlier.
+You can also start from the Bluetooth discovery card. Confirm setup to search the local network. If the frame is offline, Home Assistant sends a wake pulse and searches again. If discovery misses it, enter the frame's IP address.
 
-    Tip: If the Canvas shows up in Home Assistant as a **Bluetooth discovered** device, you can click **Configure** from the discovered card. The flow will prefill the Bluetooth MAC address for BLE wake.
-
-4.  Give it a name. Something fun, like `Living Room Portal` or `The Void`.
+Open the integration's options to change image orientation, fill mode, or background color.
 
 -----
 
@@ -79,7 +59,7 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
   * `bloomin8_eink_canvas.clear_screen`: Clear the display screen.
   * `bloomin8_eink_canvas.whistle`: Send a wake/keep-alive signal.
   * `bloomin8_eink_canvas.refresh_device_info`: Manually refresh and update device information.
-  * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity, name).
+  * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity).
 
 #### Image (Upload / Delete)
 
@@ -155,7 +135,7 @@ You can change it in Home Assistant via:
 
 By default, `enable_polling` is **disabled** so the Canvas can sleep (Deep Sleep) and save power/battery.
 
-Practical tip: If you configure **Max Idle Time** to a very low value (e.g. 10–30s), expect more frequent wake-ups. This can make automations feel flaky unless BLE wake is configured (Wake button / `ble_auto_wake`).
+Practical tip: If you configure **Max Idle Time** to a very low value (e.g. 10–30s), expect more frequent wake-ups. Each wake adds time before the next action.
 
 If you want state updates without preventing sleep:
 

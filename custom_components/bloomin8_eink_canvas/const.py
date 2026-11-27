@@ -1,6 +1,7 @@
 """Constants for the BLOOMIN8 E-Ink Canvas integration."""
 
-# Domain identifier for the integration
+import re
+
 DOMAIN = "bloomin8_eink_canvas"
 
 # API Endpoints - System APIs
@@ -45,13 +46,18 @@ CONF_ORIENTATION = "orientation"
 CONF_FILL_MODE = "fill_mode"
 CONF_CONTAIN_COLOR = "contain_color"
 
-# Optional Bluetooth wake configuration
 CONF_MAC_ADDRESS = "mac_address"
 
-# If enabled, the integration will try to wake the device via BLE (using mac_address)
-# before sending HTTP API commands.
-CONF_BLE_AUTO_WAKE = "ble_auto_wake"
-DEFAULT_BLE_AUTO_WAKE = False
+def normalize_bt_mac(address: str | None) -> str | None:
+    if not isinstance(address, str):
+        return None
+    address = address.strip()
+    pair = r"[0-9A-Fa-f]{2}"
+    if not any(re.fullmatch(separator.join([pair] * 6), address) for separator in ("", ":", "-")):
+        return None
+    compact = address.replace(":", "").replace("-", "").upper()
+    return ":".join(compact[i : i + 2] for i in range(0, 12, 2))
+
 
 # Dispatcher signal base for notifying entities that cached runtime data changed.
 # Entities use: f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry_id}".

@@ -1,0 +1,127 @@
+"""Frame setup, wake behavior, and upgrade tests."""
+
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+
+from homeassistant.config_entries import ConfigEntry
+
+from custom_components import bloomin8_eink_canvas as integration
+from custom_components.bloomin8_eink_canvas import config_flow as flow
+
+
+MAC = "AA:BB:CC:DD:EE:FF"
+HOST = "192.0.2.1"
+INFO = {"type": "warptrek", "name": "Kitchen", "bt_mac": "aabbccddeeff", "sn": "123"}
+
+
+class FrameSetupTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.flow = flow.EinkDisplayConfigFlow()
+        self.flow.hass = Mock()
+        self.flow.handler = integration.DOMAIN
+        self.flow.context = {}
+        self.flow.flow_id = "test"
+        self.flow.async_set_unique_id = AsyncMock(return_value=None)
+        self.flow._abort_if_unique_id_configured = Mock()
+        self.flow._async_current_entries = Mock(return_value=[])
+        self.read = AsyncMock(return_value=INFO)
+        self.enterContext(
+            patch.object(flow, "EinkCanvasApiClient", return_value=Mock(get_device_info=self.read))
+        )
+        self.hosts = self.enterContext(
+            patch.object(flow, "_async_mdns_http_candidates", return_value=[HOST])
+        )
+        self.wake = self.enterContext(patch.object(flow, "_async_ble_wake_and_wait"))
+
+    async def test_manual_retry_and_save(self):
+        self.read.side_effect = [None, INFO]
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+        (field,) = result["data_schema"].schema
+        self.assertEqual(field.description["suggested_value"], HOST)
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["data"], {"host": HOST, "name": "Kitchen", "mac_address": MAC})
+        self.wake.assert_not_awaited()
+
+    async def test_bluetooth_wakes_only_after_missing_match(self):
+        advertisement = SimpleNamespace(
+            address=MAC,
+            name="Kitchen",
+            service_uuids=[],
+            manufacturer_data={319: bytes(6) + b"BATT0280"},
+        )
+        result = await self.flow.async_step_bluetooth(advertisement)
+        self.assertEqual(result["step_id"], "bluetooth_confirm")
+        self.read.assert_not_awaited()
+        self.read.side_effect = [INFO | {"bt_mac": "112233445566"}, INFO]
+        result = await self.flow.async_step_bluetooth_confirm({})
+        self.wake.assert_awaited_once_with(self.flow.hass, MAC)
+        self.assertEqual(result["data"]["host"], HOST)
+
+    async def test_online_bluetooth_match(self):
+        self.flow._ble_address = MAC
+        result = await self.flow.async_step_discover()
+        self.assertEqual(result["title"], "Kitchen")
+        self.wake.assert_not_awaited()
+
+    async def test_manual_fallback_rejects_other_frame(self):
+        self.flow._ble_address = "11:22:33:44:55:66"
+        self.hosts.return_value = []
+        result = await self.flow.async_step_discover()
+        self.assertEqual(result["step_id"], "manual")
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["errors"], {"base": "wrong_device"})
+
+    async def test_options_defaults_and_save(self):
+        options = self.flow.async_get_options_flow(Mock())
+        options.handler = options.flow_id = "entry"
+        options.hass = self.flow.hass
+        options.hass.config_entries.async_get_known_entry.return_value.options = {}
+        result = await options.async_step_init()
+        defaults = result["data_schema"]({})
+        self.assertEqual(
+            defaults, {"orientation": "portrait", "fill_mode": "auto", "contain_color": "white"}
+        )
+        selected = {**defaults, "fill_mode": "cover"}
+        self.assertEqual((await options.async_step_init(selected))["data"], selected)
+
+    async def test_malformed_device_address(self):
+        self.read.return_value = INFO | {"bt_mac": "xxaabbccddeeff"}
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+
+    async def test_migrate_preferences_and_remove_name_entity(self):
+        entry = Mock(
+            spec=ConfigEntry,
+            entry_id="frame",
+            version=1,
+            minor_version=1,
+            options={},
+            data={
+                "host": HOST,
+                "orientation": "landscape",
+                "fill_mode": "cover",
+                "contain_color": "black",
+                "ble_auto_wake": False,
+                "name": "Old name",
+            },
+        )
+        registry = Mock()
+        text = SimpleNamespace(domain="text", platform=integration.DOMAIN, entity_id="text.kitchen")
+        with (
+            patch.object(
+                integration, "Store", return_value=Mock(async_load=AsyncMock(return_value=INFO))
+            ),
+            patch.object(integration.er, "async_get", return_value=registry),
+            patch.object(integration.er, "async_entries_for_config_entry", return_value=[text]),
+        ):
+            self.assertTrue(await integration.async_migrate_entry(self.flow.hass, entry))
+        self.flow.hass.config_entries.async_update_entry.assert_called_once_with(
+            entry,
+            data={"host": HOST, "name": "Kitchen", "mac_address": MAC},
+            options={"orientation": "landscape", "fill_mode": "cover", "contain_color": "black"},
+            title="Kitchen",
+            minor_version=2,
+        )
+        registry.async_remove.assert_called_once_with("text.kitchen")

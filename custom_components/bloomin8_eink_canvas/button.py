@@ -281,12 +281,6 @@ class EinkBluetoothWakeButton(EinkBaseButton):
             api_client = runtime_data.api_client
             coordinator = runtime_data.coordinator
 
-            # Post-wake path: DO try the endpoint even if a quick ping fails.
-            # Otherwise we can incorrectly skip while Wi‑Fi is still coming up.
-            #
-            # Note: wake=True here does *not* necessarily trigger another BLE wake.
-            # If BLE auto-wake is disabled in the API client, it simply bypasses
-            # the pre-ping skip and attempts the HTTP request.
             max_attempts = 3
             for attempt in range(1, max_attempts + 1):
                 device_info = await api_client.get_device_info(

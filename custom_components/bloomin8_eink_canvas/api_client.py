@@ -62,7 +62,6 @@ class EinkCanvasApiClient:
         host: str,
         *,
         mac_address: str | None = None,
-        ble_auto_wake: bool = False,
         ble_wake_wait_seconds: int = 10,
         http_online_timeout_seconds: int = 30,
     ) -> None:
@@ -72,7 +71,6 @@ class EinkCanvasApiClient:
         self._session = async_get_clientsession(hass)
 
         self._mac_address = (mac_address or "").strip()
-        self._ble_auto_wake = bool(ble_auto_wake)
         self._ble_wake_wait_seconds = int(ble_wake_wait_seconds)
         self._http_online_timeout_seconds = int(http_online_timeout_seconds)
 
@@ -94,25 +92,8 @@ class EinkCanvasApiClient:
         return f"{method.upper()} {endpoint}"
 
     def _resolve_wake_policy(self, wake: bool | None) -> tuple[bool, bool]:
-        """Resolve wake policy for a call.
-
-        Returns a tuple:
-            (attempt_http_anyway, do_ble_wake)
-
-        Semantics:
-        - wake=False: battery-friendly. Never BLE-wake. Only perform the HTTP request
-          if the device is already reachable.
-        - wake=None: "auto" mode. If BLE auto-wake is enabled and a MAC is configured,
-          attempt BLE wake first. Otherwise behave like wake=False.
-        - wake=True: user-driven / force HTTP attempt. Perform the HTTP request even if
-          the device seems offline/asleep.
-          IMPORTANT: this does NOT force BLE wake by itself. BLE wake only happens if
-          BLE auto-wake is enabled and a MAC is configured.
-
-        This keeps polling paths battery-safe while allowing explicit actions (like
-        manual refresh) to try HTTP without unexpectedly turning on BLE wake.
-        """
-        do_ble_wake = bool(self._ble_auto_wake and self._mac_address) and (wake is not False)
+        """Return whether to try HTTP directly and whether to wake an offline frame."""
+        do_ble_wake = bool(self._mac_address) and wake is not False
         attempt_http_anyway = bool(wake is True)
         return attempt_http_anyway, do_ble_wake
 
@@ -284,12 +265,10 @@ class EinkCanvasApiClient:
         - Rate-limited to avoid repeated wake attempts in tight loops.
 
         Args:
-            force_ble: If True, attempt BLE wake even if ble_auto_wake option is disabled.
+            force_ble: If True, bypass the automatic wake cooldown.
                        Intended for explicit user-driven actions (e.g. manual refresh).
         """
         log_prefix = "BLE wake" if force_ble else "BLE auto-wake"
-        if not force_ble and not self._ble_auto_wake:
-            return
         if not self._mac_address:
             return
 
@@ -689,10 +668,9 @@ class EinkCanvasApiClient:
             # The device may still process the request even if the response is broken
             # or arrives too late. Treat as a warning and try a quick ping.
             _LOGGER.warning(
-                "Clear screen did not return a valid response (host=%s, ble_auto_wake=%s, has_mac=%s): %s. "
+                "Clear screen did not return a valid response (host=%s, has_mac=%s): %s. "
                 "Command may have been processed by the device.",
                 self._host,
-                self._ble_auto_wake,
                 bool(self._mac_address),
                 err,
             )
@@ -704,9 +682,8 @@ class EinkCanvasApiClient:
             return False
         except Exception as err:
             _LOGGER.exception(
-                "Unexpected error in clear screen (host=%s, ble_auto_wake=%s, has_mac=%s): %r",
+                "Unexpected error in clear screen (host=%s, has_mac=%s): %r",
                 self._host,
-                self._ble_auto_wake,
                 bool(self._mac_address),
                 err,
             )

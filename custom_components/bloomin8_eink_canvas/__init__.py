@@ -20,12 +20,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send, dispatcher_send
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import ServiceValidationError
 
-from .coordinator import EinkCanvasDeviceInfoCoordinator
+from .coordinator import EinkCanvasDeviceInfoCoordinator, STORAGE_KEY_PREFIX, STORAGE_VERSION
 
 from .api_client import EinkCanvasApiClient
 from .const import (
@@ -33,8 +34,7 @@ from .const import (
     DEFAULT_NAME,
     SIGNAL_DEVICE_INFO_UPDATED,
     CONF_MAC_ADDRESS,
-    CONF_BLE_AUTO_WAKE,
-    DEFAULT_BLE_AUTO_WAKE,
+    normalize_bt_mac,
     CONF_ORIENTATION,
     CONF_FILL_MODE,
     CONF_CONTAIN_COLOR,
@@ -83,12 +83,43 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.BUTTON,
     Platform.SELECT,
-    Platform.TEXT,
 ]
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the BLOOMIN8 E-Ink Canvas component."""
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version != 1:
+        return False
+    if entry.minor_version >= 2:
+        return True
+
+    data = dict(entry.data)
+    options = dict(entry.options)
+    for key in (CONF_ORIENTATION, CONF_FILL_MODE, CONF_CONTAIN_COLOR):
+        if key in data:
+            options.setdefault(key, data.pop(key))
+    data.pop("ble_auto_wake", None)
+
+    cached = await Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry.entry_id}").async_load()
+    if not cached:
+        cached = await EinkCanvasApiClient(hass, data[CONF_HOST]).get_device_info(wake=True) or {}
+    mac = normalize_bt_mac(cached.get("bt_mac")) or normalize_bt_mac(data.get(CONF_MAC_ADDRESS))
+    if mac:
+        data[CONF_MAC_ADDRESS] = mac
+    else:
+        data.pop(CONF_MAC_ADDRESS, None)
+    name = cached.get("name") or data.get(CONF_NAME) or entry.title
+    data[CONF_NAME] = name
+
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
+            registry.async_remove(entity.entity_id)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, minor_version=2)
     return True
 
 
@@ -98,14 +129,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     name = entry.data.get(CONF_NAME, DEFAULT_NAME)
 
     mac_address = (entry.data.get(CONF_MAC_ADDRESS) or "").strip()
-    ble_auto_wake = bool(entry.data.get(CONF_BLE_AUTO_WAKE, DEFAULT_BLE_AUTO_WAKE))
 
     # Create API client
     api_client = EinkCanvasApiClient(
         hass,
         host,
         mac_address=mac_address,
-        ble_auto_wake=ble_auto_wake,
     )
 
     # Centralize device-info fetching (no polling — push-only for battery savings).
@@ -124,12 +153,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     hass.data[DOMAIN][entry.entry_id] = runtime_data
 
     # Keep runtime_data.device_info in sync with coordinator snapshots.
-    # This allows non-coordinator entities (select/text) to update from the same cache.
+    # This allows non-coordinator entities to update from the same cache.
     signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
 
     @callback
     def _on_coordinator_update() -> None:
         if coordinator.data is not None:
+            if not entry.data.get(CONF_MAC_ADDRESS) and (mac := normalize_bt_mac(coordinator.data.get("bt_mac"))):
+                # An upgraded entry can receive its first device info after the frame wakes.
+                hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MAC_ADDRESS: mac})
+                hass.config_entries.async_schedule_reload(entry.entry_id)
             runtime_data.device_info = coordinator.data
             async_dispatcher_send(hass, signal)
 
@@ -545,9 +578,9 @@ def _register_services(hass: HomeAssistant) -> None:
         screen_height: int,
     ) -> bytes:
         """Convert incoming bytes to JPEG (optionally resize/crop)."""
-        orientation = entry.data.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
-        fill_mode = entry.data.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
-        contain_color = entry.data.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
+        orientation = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
+        fill_mode = entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
+        contain_color = entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
 
         def _work() -> bytes:
             try:
@@ -651,8 +684,6 @@ def _register_services(hass: HomeAssistant) -> None:
         entries = _get_entries_from_service_call(hass, call)
         settings_data = {}
 
-        if "name" in call.data:
-            settings_data["name"] = call.data["name"]
         if "sleep_duration" in call.data:
             settings_data["sleep_duration"] = call.data["sleep_duration"]
         if "max_idle" in call.data:
@@ -1107,7 +1138,6 @@ def _register_services(hass: HomeAssistant) -> None:
             "update_settings",
             handle_update_settings,
             {
-                vol.Optional("name"): str,
                 vol.Optional("sleep_duration"): int,
                 vol.Optional("max_idle"): int,
                 vol.Optional("idx_wake_sens"): int,

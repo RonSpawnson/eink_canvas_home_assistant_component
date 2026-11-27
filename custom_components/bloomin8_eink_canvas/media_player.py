@@ -546,9 +546,9 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             _LOGGER.debug("Processing image: %s, size: %s", image.format, image.size)
 
             # Get configuration
-            orientation = self._config_entry.data.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
-            fill_mode = self._config_entry.data.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
-            contain_color = self._config_entry.data.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
+            orientation = self._config_entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
+            fill_mode = self._config_entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
+            contain_color = self._config_entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
 
             _LOGGER.debug(
                 "Image processing config - orientation: %s, fill_mode: %s, contain_color: %s",

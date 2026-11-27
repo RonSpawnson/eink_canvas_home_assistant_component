@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on **[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)**.
 This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
+## [Unreleased]
+
+### Frame setup
+- Read the frame name and Bluetooth address from the local API. Bluetooth setup searches for the frame on Wi-Fi and wakes it when needed.
+- Wake offline frames automatically before actions. Use the frame app to change its name.
+- Adjust image orientation, fill mode, and background color in the integration options. Existing image preferences carry over.
+
 ## [1.7.0] - 2026-07-29
 
 ### Added

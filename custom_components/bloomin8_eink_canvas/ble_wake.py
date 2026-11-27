@@ -65,6 +65,8 @@ async def async_ble_wake(
     if not mac:
         return BleWakeResult(attempted=False, ok=False, mode="none", error="missing mac")
 
+    if "bluetooth" not in hass.config.components:
+        return BleWakeResult(attempted=False, ok=False, mode="none", error="Bluetooth unavailable")
     ble_device = bluetooth.async_ble_device_from_address(hass, mac, connectable=True)
     if not ble_device:
         return BleWakeResult(
