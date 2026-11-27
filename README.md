@@ -39,7 +39,7 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
   * `bloomin8_eink_canvas.sleep`: Put the device into sleep mode.
   * `bloomin8_eink_canvas.reboot`: Restart the device.
   * `bloomin8_eink_canvas.clear_screen`: Clear the display screen.
-  * `bloomin8_eink_canvas.whistle`: Send a wake/keep-alive signal.
+  * `bloomin8_eink_canvas.whistle`: Send a keep-alive request to delay inactivity sleep.
   * `bloomin8_eink_canvas.refresh_device_info`: Manually refresh and update device information.
   * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity).
 
@@ -69,6 +69,7 @@ All integration services are available under the domain `bloomin8_eink_canvas`:
 
 These are Home Assistant core services (not `bloomin8_eink_canvas.*`), but they work well with this integration:
 
+  * `media_player.media_next_track`: Advance the selected frame to the next image in its gallery or playlist.
   * `media_player.play_media`: Send an image to the Canvas via the media player entity.
   * `button.press`: Press button entities exposed by the integration (e.g., Sleep, Refresh Info, Wake Bluetooth).
 

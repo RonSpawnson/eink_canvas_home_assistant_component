@@ -430,7 +430,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         await self.hass.services.async_call(
             DOMAIN,
             "show_next",
-            {},
+            {"entity_id": self.entity_id},
             blocking=True,
         )
 

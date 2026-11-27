@@ -42,7 +42,6 @@ async def async_setup_entry(
     mac_address = (config_entry.data.get(CONF_MAC_ADDRESS) or "").strip()
 
     buttons = [
-        EinkNextImageButton(hass, config_entry, host, name),
         EinkSleepButton(hass, config_entry, host, name),
         EinkRebootButton(hass, config_entry, host, name),
         EinkClearScreenButton(hass, config_entry, host, name),
@@ -88,26 +87,6 @@ class EinkBaseButton(ButtonEntity):
         )
 
 
-class EinkNextImageButton(EinkBaseButton):
-    """Button to show next image."""
-
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the button."""
-        super().__init__(hass, config_entry, host, device_name)
-        self._attr_name = "Next Image"
-        self._attr_unique_id = f"eink_display_{host}_next_image"
-        self._attr_icon = "mdi:skip-next"
-
-    async def async_press(self) -> None:
-        """Handle the button press."""
-        await self.hass.services.async_call(
-            DOMAIN,
-            "show_next",
-            {},
-            blocking=True,
-        )
-
-
 class EinkSleepButton(EinkBaseButton):
     """Button to put device to sleep."""
 
@@ -117,13 +96,14 @@ class EinkSleepButton(EinkBaseButton):
         self._attr_name = "Sleep"
         self._attr_unique_id = f"eink_display_{host}_sleep"
         self._attr_icon = "mdi:sleep"
+        self._attr_entity_category = EntityCategory.CONFIG
 
     async def async_press(self) -> None:
         """Handle the button press."""
         await self.hass.services.async_call(
             DOMAIN,
             "sleep",
-            {},
+            {"entity_id": self.entity_id},
             blocking=True,
         )
 
@@ -158,13 +138,14 @@ class EinkClearScreenButton(EinkBaseButton):
         self._attr_name = "Clear Screen"
         self._attr_unique_id = f"eink_display_{host}_clear_screen"
         self._attr_icon = "mdi:monitor-clean"
+        self._attr_entity_category = EntityCategory.CONFIG
 
     async def async_press(self) -> None:
         """Handle the button press."""
         await self.hass.services.async_call(
             DOMAIN,
             "clear_screen",
-            {},
+            {"entity_id": self.entity_id},
             blocking=True,
         )
 
@@ -178,13 +159,14 @@ class EinkWhistleButton(EinkBaseButton):
         self._attr_name = "Whistle"
         self._attr_unique_id = f"eink_display_{host}_whistle"
         self._attr_icon = "mdi:whistle"
+        self._attr_entity_category = EntityCategory.CONFIG
 
     async def async_press(self) -> None:
         """Handle the button press."""
         await self.hass.services.async_call(
             DOMAIN,
             "whistle",
-            {},
+            {"entity_id": self.entity_id},
             blocking=True,
         )
 
