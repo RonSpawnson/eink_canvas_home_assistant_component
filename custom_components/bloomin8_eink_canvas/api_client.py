@@ -312,19 +312,7 @@ class EinkCanvasApiClient:
             else:
                 _LOGGER.debug("Auto-waking device via BLE: %s", self._mac_address)
 
-            t0 = time.monotonic()
-            result = await async_ble_wake(
-                self._hass,
-                self._mac_address,
-                log_prefix=log_prefix,
-                connect_timeout=6,
-                max_attempts=2,
-                disconnect_timeout=5,
-            )
-
-            # If we couldn't even attempt a BLE wake (device not in cache, no bleak,
-            # not connectable), keep the previous behavior: don't block waiting for
-            # HTTP to appear.
+            result = await async_ble_wake(self._hass, self._mac_address)
             if not result.attempted:
                 _LOGGER.debug(
                     "%s skipped: %s",
@@ -349,23 +337,6 @@ class EinkCanvasApiClient:
                     settle = min(float(self._ble_wake_wait_seconds), _BLE_POST_WAKE_SETTLE_SECONDS)
                 if settle > 0:
                     await asyncio.sleep(settle)
-
-            _LOGGER.debug(
-                "%s summary (host=%s, mac=%s, mode=%s, connect_dt=%s, write_dt=%s, release_dt=%s, release_ok=%s, disconnect_dt=%s, disconnect_timeout=%s, char=%s, write_response=%s, total_ble_dt=%.2fs)",
-                log_prefix,
-                self._host,
-                self._mac_address,
-                result.mode,
-                None if result.connect_dt is None else f"{result.connect_dt:.2f}s",
-                None if result.write_dt is None else f"{result.write_dt:.2f}s",
-                None if result.release_dt is None else f"{result.release_dt:.2f}s",
-                result.release_ok,
-                None if result.disconnect_dt is None else f"{result.disconnect_dt:.2f}s",
-                result.disconnect_timed_out,
-                result.used_char,
-                result.used_write_response,
-                time.monotonic() - t0,
-            )
 
             # Wait for device to come online over Wi-Fi.
             start = time.monotonic()

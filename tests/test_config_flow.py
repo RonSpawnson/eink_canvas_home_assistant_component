@@ -24,7 +24,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.flow.flow_id = "test"
         self.flow.async_set_unique_id = AsyncMock(return_value=None)
         self.flow._abort_if_unique_id_configured = Mock()
-        self.flow._async_current_entries = Mock(return_value=[])
+        self.flow.hass.config_entries.async_entry_for_domain_unique_id.return_value = None
         self.read = AsyncMock(return_value=INFO)
         self.enterContext(
             patch.object(flow, "EinkCanvasApiClient", return_value=Mock(get_device_info=self.read))
@@ -42,6 +42,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(field.description["suggested_value"], HOST)
         result = await self.flow.async_step_manual({"host": HOST})
         self.assertEqual(result["data"], {"host": HOST, "name": "Kitchen", "mac_address": MAC})
+        self.flow.async_set_unique_id.assert_awaited_once_with(MAC)
         self.wake.assert_not_awaited()
 
     async def test_bluetooth_wakes_only_after_missing_match(self):
@@ -122,6 +123,57 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             data={"host": HOST, "name": "Kitchen", "mac_address": MAC},
             options={"orientation": "landscape", "fill_mode": "cover", "contain_color": "black"},
             title="Kitchen",
-            minor_version=2,
+            minor_version=3,
+            unique_id=MAC,
         )
         registry.async_remove.assert_called_once_with("text.kitchen")
+
+    async def test_proxy_wake_skips_local_adapter(self):
+        from custom_components.bloomin8_eink_canvas import ble_wake
+
+        hass = self.flow.hass
+        hass.config.components = {"bluetooth"}
+        local = Mock(advertisement=Mock(rssi=-20))
+        proxy = Mock(
+            advertisement=Mock(rssi=-65), scanner=Mock(spec=flow.bluetooth.BaseHaRemoteScanner)
+        )
+        connector = Mock()
+        proxy.scanner.connector = connector
+        client = connector.client.return_value
+        client.connect = AsyncMock()
+        client.write_gatt_char = AsyncMock()
+        client.disconnect = AsyncMock()
+        with patch.object(
+            flow.bluetooth, "async_scanner_devices_by_address", return_value=[local, proxy]
+        ):
+            result = await ble_wake.async_ble_wake(hass, MAC)
+        self.assertTrue(result.ok)
+        local.scanner.connector.client.assert_not_called()
+        self.assertEqual(
+            [call.args[1] for call in client.write_gatt_char.await_args_list], [b"\x01", b"\x00"]
+        )
+        client.disconnect.assert_awaited_once()
+        with patch.object(flow.bluetooth, "async_scanner_devices_by_address", return_value=[local]):
+            self.assertFalse((await ble_wake.async_ble_wake(hass, MAC)).attempted)
+
+    async def test_existing_entry_learns_mac_on_first_update(self):
+        hass = self.flow.hass
+        hass.data = {}
+        entry = SimpleNamespace(entry_id="id", data={"host": HOST}, title="Kitchen")
+        coordinator = Mock(data=None, async_load_cached_data=AsyncMock(), async_refresh=AsyncMock())
+        hass.config_entries.async_forward_entry_setups = AsyncMock()
+        with (
+            patch.object(integration, "EinkCanvasApiClient"),
+            patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
+            patch.object(integration.dr, "async_get"),
+            patch.object(integration, "async_dispatcher_send"),
+        ):
+            await integration.async_setup_entry(hass, entry)
+            hass.config_entries.async_update_entry.assert_not_called()
+            coordinator.data = INFO
+            (listener,) = coordinator.async_add_listener.call_args.args
+            listener()
+        hass.config_entries.async_update_entry.assert_called_once_with(
+            entry, unique_id=MAC, data={"host": HOST, "mac_address": MAC}
+        )
+        hass.config_entries.async_schedule_reload.assert_called_once_with("id")

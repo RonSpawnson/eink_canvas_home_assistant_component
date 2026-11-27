@@ -9,7 +9,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ### Frame setup
 - Read the frame name and Bluetooth address from the local API. Bluetooth setup searches for the frame on Wi-Fi and wakes it when needed.
-- Wake offline frames automatically before actions. Use the frame app to change its name.
+- Wake offline frames automatically through a Home Assistant Bluetooth proxy. An existing frame without a saved Bluetooth address learns it from its next device-info update. Use the frame app to change its name.
 - Adjust image orientation, fill mode, and background color in the integration options. Existing image preferences carry over.
 
 ## [1.7.0] - 2026-07-29

@@ -25,30 +25,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _ble_wake_possible(hass: HomeAssistant) -> bool:
-    """Return True if HA has a Bluetooth stack that can do connectable BLE.
+    return "bluetooth" in hass.config.components and any(
+        isinstance(scanner, bluetooth.BaseHaRemoteScanner) and scanner.connectable
+        for scanner in bluetooth.async_current_scanners(hass)
+    )
 
-    We only want to expose the Wake (Bluetooth) button if Home Assistant has
-    at least one connectable BLE scanner (local adapter or BLE proxy).
-
-    Notes:
-    - Rely on HA Bluetooth integration state, not on whether the specific device
-      is currently discovered in the cache (that can fluctuate).
-    - Keep compatibility across HA versions by using feature detection.
-    """
-
-    # Newer HA versions expose async_scanner_count(connectable=...).
-    try:
-        scanner_count = bluetooth.async_scanner_count(hass, connectable=True)  # type: ignore[arg-type]
-        return bool(scanner_count and scanner_count > 0)
-    except TypeError:
-        # Older signature without keyword.
-        try:
-            scanner_count = bluetooth.async_scanner_count(hass)  # type: ignore[call-arg]
-            return bool(scanner_count and scanner_count > 0)
-        except Exception:
-            return False
-    except Exception:
-        return False
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -77,7 +58,7 @@ async def async_setup_entry(
         buttons.append(EinkBluetoothWakeButton(hass, config_entry, host, name, mac_address))
     elif mac_address:
         _LOGGER.debug(
-            "Not creating Wake (Bluetooth) button for %s: no connectable Bluetooth scanner available in Home Assistant",
+            "Not creating Wake (Bluetooth) button for %s: no connectable Bluetooth proxy available in Home Assistant",
             host,
         )
 
@@ -249,7 +230,7 @@ class EinkBluetoothWakeButton(EinkBaseButton):
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        result = await async_ble_wake(self.hass, self._mac, log_prefix="Wake (Bluetooth)")
+        result = await async_ble_wake(self.hass, self._mac)
         if result.ok:
             _LOGGER.info("BLE wake signal sent successfully")
         else:

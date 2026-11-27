@@ -173,7 +173,7 @@ async def _async_ble_wake_and_wait(hass: HomeAssistant, mac_address: str) -> Non
     if not mac_address:
         return
 
-    result = await async_ble_wake(hass, mac_address, log_prefix="ConfigFlow BLE wake")
+    result = await async_ble_wake(hass, mac_address)
     if result.attempted:
         # Give the device time to bring up Wi‑Fi/HTTP after the BLE wake pulse.
         _LOGGER.debug("ConfigFlow BLE wake attempted; waiting ~10s for Wi-Fi/HTTP")
@@ -200,7 +200,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Connect a frame using its local device information."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         self._ble_address: str | None = None
@@ -221,9 +221,6 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._ble_address = normalize_bt_mac(discovery_info.address)
         if not self._ble_address:
             return self.async_abort(reason="not_supported")
-        for entry in self._async_current_entries():
-            if normalize_bt_mac(entry.data.get(CONF_MAC_ADDRESS)) == self._ble_address:
-                return self.async_abort(reason="already_configured")
         await self.async_set_unique_id(self._ble_address)
         self._abort_if_unique_id_configured()
         self.context["title_placeholders"] = {
@@ -300,14 +297,22 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
-        existing = await self.async_set_unique_id(frame.sn)
+        existing = await self.async_set_unique_id(frame.bt_mac_norm)
         if existing and existing is not entry:
             return self.async_abort(reason="already_configured")
+        legacy = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, frame.sn)
+        if legacy is not None and legacy is not entry:
+            if not legacy.data.get(CONF_MAC_ADDRESS):
+                self.hass.config_entries.async_update_entry(
+                    legacy, unique_id=frame.bt_mac_norm, data={**legacy.data, CONF_MAC_ADDRESS: frame.bt_mac_norm}
+                )
+                self.hass.config_entries.async_schedule_reload(legacy.entry_id)
+            return self.async_abort(reason="already_configured")
         if entry is not None:
-            if entry.unique_id and entry.unique_id != frame.sn:
+            if entry.unique_id and entry.unique_id not in (frame.bt_mac_norm, frame.sn):
                 return self.async_abort(reason="wrong_device")
             return self.async_update_reload_and_abort(
-                entry, unique_id=frame.sn, title=title, data_updates=data
+                entry, unique_id=frame.bt_mac_norm, title=title, data_updates=data
             )
         return self.async_create_entry(title=title, data=data)
 

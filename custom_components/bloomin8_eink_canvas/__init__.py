@@ -94,7 +94,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version != 1:
         return False
-    if entry.minor_version >= 2:
+    if entry.minor_version >= 3:
         return True
 
     data = dict(entry.data)
@@ -105,8 +105,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data.pop("ble_auto_wake", None)
 
     cached = await Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry.entry_id}").async_load()
-    if not cached:
-        cached = await EinkCanvasApiClient(hass, data[CONF_HOST]).get_device_info(wake=True) or {}
+    cached = cached or {}
     mac = normalize_bt_mac(cached.get("bt_mac")) or normalize_bt_mac(data.get(CONF_MAC_ADDRESS))
     if mac:
         data[CONF_MAC_ADDRESS] = mac
@@ -119,7 +118,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
             registry.async_remove(entity.entity_id)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, minor_version=2)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=3)
     return True
 
 
@@ -161,7 +160,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
         if coordinator.data is not None:
             if not entry.data.get(CONF_MAC_ADDRESS) and (mac := normalize_bt_mac(coordinator.data.get("bt_mac"))):
                 # An upgraded entry can receive its first device info after the frame wakes.
-                hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MAC_ADDRESS: mac})
+                hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, CONF_MAC_ADDRESS: mac})
                 hass.config_entries.async_schedule_reload(entry.entry_id)
             runtime_data.device_info = coordinator.data
             async_dispatcher_send(hass, signal)

@@ -17,7 +17,7 @@ Use it to:
   * Connect it to your WiFi network.
   * Keep the IP address handy for manual setup.
 
-Home Assistant wakes an offline frame before an action when a connectable Bluetooth adapter or proxy is in range. Background refreshes let the frame sleep.
+Home Assistant wakes an offline frame before an action when a connectable Home Assistant Bluetooth proxy is in range. Background refreshes let the frame sleep.
 
 ### 2\. Install the Integration
 
