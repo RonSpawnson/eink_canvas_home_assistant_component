@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.components.sensor import (
     SensorEntity,
     SensorDeviceClass,
@@ -45,7 +44,6 @@ async def async_setup_entry(
     # CoordinatorEntity sensors with update_before_add=True would cause extra
     # immediate HTTP fetches (often debounced, but still noisy).
     coordinator_sensors = [
-        EinkDeviceInfoSensor(coordinator, hass, config_entry, host, name),
         EinkLastUpdateSensor(coordinator, hass, config_entry, host, name),
         EinkBatterySensor(coordinator, hass, config_entry, host, name),
         EinkStorageSensor(coordinator, hass, config_entry, host, name),
@@ -138,125 +136,6 @@ class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
             # Update shared runtime data
             runtime_data.device_info = device_info
         return device_info
-
-
-class EinkDeviceInfoSensor(EinkBaseCoordinatorSensor):
-    """Device information sensor."""
-
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["Online", "Asleep (assumed)", "Offline"]
-
-    def __init__(self, coordinator, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, hass, config_entry, host, device_name)
-        self._attr_name = "Device Info"
-        self._attr_unique_id = f"eink_display_{host}_device_info"
-        self._attr_icon = "mdi:information"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-
-        # Local timer (no network) to update Online/Asleep assumption over time.
-        self._unsub_tick = None
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-
-        # Update regularly so the state can transition from Online -> Asleep
-        # even when the device sleeps and no coordinator refresh occurs.
-        # This does NOT perform any I/O.
-        self._unsub_tick = async_track_time_interval(
-            self.hass,
-            lambda _now: self.schedule_update_ha_state(False),
-            timedelta(seconds=10),
-        )
-
-    async def async_will_remove_from_hass(self) -> None:
-        if self._unsub_tick is not None:
-            self._unsub_tick()
-            self._unsub_tick = None
-        await super().async_will_remove_from_hass()
-
-    @property
-    def available(self) -> bool:
-        """Return entity availability.
-
-        Unlike other sensors that show cached values, the Device Info sensor
-        reflects real-time reachability. It's available if we have any data
-        (cached or fresh) to show, but its *value* will be 'Offline' when
-        the device cannot be reached.
-        """
-        return self._device_info_snapshot() is not None
-
-    @property
-    def native_value(self) -> str:
-        """Return an availability summary without waking the device.
-
-        We do NOT ping here because any HTTP request can reset max_idle.
-        Instead we infer "Asleep" when the last successful device snapshot is
-        older than max_idle (+ small grace).
-        """
-        snapshot = self._device_info_snapshot()
-        if not snapshot:
-            return "Offline"
-
-        # If the last coordinator refresh failed, we know it was unreachable.
-        if not self.coordinator.last_update_success:
-            return "Offline"
-
-        last_ok = self.coordinator.last_successful_update
-        if last_ok is None:
-            return "Online"
-
-        # Infer sleep based on configured max_idle.
-        max_idle = snapshot.get("max_idle")
-        try:
-            # Normalize Any/None to something int() accepts.
-            max_idle_s = int(str(max_idle))
-        except (TypeError, ValueError):
-            max_idle_s = 0
-
-        if max_idle_s > 0:
-            age_s = (dt_util.utcnow() - last_ok).total_seconds()
-            # Grace avoids flipping state due to clock jitter.
-            if age_s > (max_idle_s + 5):
-                return "Asleep (assumed)"
-
-        return "Online"
-
-    @property
-    def extra_state_attributes(self) -> dict | None:
-        """Return device attributes."""
-        device_info = self._device_info_snapshot()
-        if not device_info:
-            return None
-
-        if self.coordinator.last_update_success:
-            return {
-                "device_name": device_info.get("name"),
-                "firmware_version": device_info.get("version"),
-                "board_model": device_info.get("board_model"),
-                "screen_model": device_info.get("screen_model"),
-                "network_type": device_info.get("network_type"),
-                "wifi_ssid": device_info.get("sta_ssid"),
-                "ip_address": device_info.get("sta_ip"),
-                "resolution": f"{device_info.get('width', 0)}x{device_info.get('height', 0)}",
-                "screen_width": device_info.get("width", 0),
-                "screen_height": device_info.get("height", 0),
-                "sleep_duration": device_info.get("sleep_duration"),
-                "max_idle": device_info.get("max_idle"),
-                "gallery": device_info.get("gallery"),
-                "playlist": device_info.get("playlist"),
-                "play_type": device_info.get("play_type"),
-            }
-        else:
-            # Offline: show last known attributes with note
-            return {
-                "device_name": device_info.get("name"),
-                "firmware_version": device_info.get("version"),
-                "board_model": device_info.get("board_model"),
-                "screen_model": device_info.get("screen_model"),
-                "last_known_battery": device_info.get("battery"),
-                "note": "Device is asleep or unreachable",
-            }
 
 
 class EinkLastUpdateSensor(EinkBaseCoordinatorSensor, RestoreEntity):
