@@ -87,10 +87,20 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
         self.assertEqual(result["data"]["host"], HOST)
 
+    async def test_selected_frame_starts_http_after_wake(self):
+        self.flow._bluetooth_addresses = {MAC}
+        self.read.side_effect = [None, None, INFO]
+        with patch.object(flow.asyncio, "sleep", new_callable=AsyncMock) as delay:
+            result = await self.flow.async_step_user({"discovered_device": MAC})
+        self.assertEqual(result["data"]["host"], HOST)
+        self.assertEqual(delay.await_count, 2)
+        self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
+
     async def test_reported_ip_is_editable_after_failed_connection(self):
         self.flow._ble_address = MAC
         self.read.return_value = None
-        result = await self.flow.async_step_bluetooth_confirm({})
+        with patch.object(flow, "HTTP_READY_TIMEOUT", 0.01):
+            result = await self.flow.async_step_bluetooth_confirm({})
         self.assertEqual(result["step_id"], "manual")
         self.assertEqual(result["errors"], {"base": "cannot_connect"})
         (field,) = result["data_schema"].schema

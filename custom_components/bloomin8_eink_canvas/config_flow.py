@@ -45,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_DISCOVERED_DEVICE = "discovered_device"
 DISCOVERY_TIMEOUT = 10
+HTTP_READY_TIMEOUT = 10
 
 
 _EXPECTED_MS_CODE = "ARPO"
@@ -107,6 +108,17 @@ async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | 
     if not mac or not isinstance(sn, str) or not sn.strip():
         return None
     return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac)
+
+
+async def _read_frame_after_wake(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | None:
+    # Bluetooth can report an IP before the HTTP server accepts connections.
+    try:
+        async with asyncio.timeout(HTTP_READY_TIMEOUT):
+            while (frame := await _read_frame(hass, host)) is None:
+                await asyncio.sleep(1)
+            return frame
+    except TimeoutError:
+        return None
 
 
 class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -258,7 +270,10 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
-            frame = await _read_frame(self.hass, host)
+            if already_woken:
+                frame = await _read_frame_after_wake(self.hass, host)
+            else:
+                frame = await _read_frame(self.hass, host)
             wake_address = self._ble_address or (
                 entry.data.get(CONF_MAC_ADDRESS) if entry else None
             )

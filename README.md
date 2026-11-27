@@ -23,7 +23,7 @@ For manual installation, copy the `custom_components/bloomin8_eink_canvas` folde
 
 1. Go to **Settings → Devices & services**.
 2. Select **Add integration** and search for **BLOOMIN8**.
-3. Choose a discovered frame or enter its IP address.
+3. Choose a discovered frame or enter its IP address. Setup allows up to 10 seconds for a discovered frame’s local API to respond after wake.
 
 -----
 

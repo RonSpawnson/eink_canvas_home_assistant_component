@@ -8,6 +8,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Frame setup
+- Retry the local connection for up to 10 seconds while a selected frame wakes up.
 - Show the frame name when confirming Bluetooth discovery.
 - Discover frames whose Bluetooth proxy reports the Device Information UUID in service data.
 - Request an active Bluetooth scan when setup opens. Select a frame to read its IP address through a proxy, or enter the address manually.
