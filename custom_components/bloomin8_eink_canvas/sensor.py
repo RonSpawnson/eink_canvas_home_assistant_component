@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_NAME, PERCENTAGE, EntityCategory
+from homeassistant.const import CONF_HOST, CONF_NAME, PERCENTAGE, EntityCategory, UnitOfInformation
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
@@ -327,25 +327,33 @@ class EinkBatterySensor(EinkBaseCoordinatorSensor):
 
 
 class EinkStorageSensor(EinkBaseCoordinatorSensor):
-    """Storage usage sensor."""
+    """Free storage on the frame."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_suggested_unit_of_measurement = UnitOfInformation.MEGABYTES
+    _attr_suggested_display_precision = 1
 
     def __init__(self, coordinator, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, hass, config_entry, host, device_name)
-        self._attr_name = "Storage"
+        self._attr_name = "Free storage"
         self._attr_entity_category = EntityCategory.CONFIG
         self._attr_unique_id = f"eink_display_{host}_storage"
         self._attr_icon = "mdi:harddisk"
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
-        if device_info:
-            total_size = device_info.get("total_size", 0)
-            free_size = device_info.get("free_size", 0)
-            used_size = total_size - free_size
-            
-            if total_size > 0:
+        device_info = self._device_info_snapshot() or {}
+        free_size = device_info.get("free_size")
+        total_size = device_info.get("total_size")
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = {}
+        if device_info.get("fs_ready") is not False and type(free_size) is int and free_size >= 0:
+            self._attr_native_value = free_size
+            if type(total_size) is int and total_size >= free_size and total_size > 0:
+                used_size = total_size - free_size
                 usage_percent = round((used_size / total_size) * 100, 1)
                 
                 # Convert bytes to appropriate units for display
@@ -362,9 +370,6 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
                 used_formatted = format_bytes(used_size)
                 total_formatted = format_bytes(total_size)
                 
-                # Display format: "85.2% (1.2 GB / 1.4 GB)"
-                self._attr_native_value = f"{usage_percent}% ({used_formatted} / {total_formatted})"
-                
                 self._attr_extra_state_attributes = {
                     "usage_percentage": usage_percent,
                     "used_size_bytes": used_size,
@@ -376,12 +381,6 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
                     "fs_ready": device_info.get("fs_ready", False),
                     "storage_status": "healthy" if usage_percent < 90 else "warning" if usage_percent < 95 else "critical",
                 }
-            else:
-                self._attr_native_value = "Unknown"
-                self._attr_extra_state_attributes = {}
-        else:
-            self._attr_native_value = "Offline"
-            self._attr_extra_state_attributes = {}
 
         super()._handle_coordinator_update()
 
