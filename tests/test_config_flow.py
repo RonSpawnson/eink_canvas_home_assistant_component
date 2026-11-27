@@ -196,10 +196,11 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             self.assertFalse((await ble_wake.async_ble_wake(hass, MAC)).attempted)
 
     async def test_get_info_reassembles_notifications(self):
-        from custom_components.bloomin8_eink_canvas.ble_wake import _read_ip
+        from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
 
         client = Mock()
         client.start_notify = AsyncMock()
+        client.stop_notify = AsyncMock()
 
         async def write(char, command, response):
             self.assertEqual(command, b'{"cmd":"getInfo"}\r\n')
@@ -209,7 +210,32 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             receive(b'p":"192.0.2.1"}}\r\n')
 
         client.write_gatt_char = write
-        self.assertEqual(await _read_ip(client), HOST)
+        info = await FrameBluetoothClient(client).get_info(wait_for_ip=True)
+        self.assertEqual(info["sip"], HOST)
+        client.stop_notify.assert_awaited_once()
+
+    async def test_scan_wifi_collects_unique_pages(self):
+        from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
+
+        client = Mock(start_notify=AsyncMock(), stop_notify=AsyncMock())
+
+        async def write(char, command, response):
+            self.assertEqual(command, b'{"cmd":"scanWiFi"}\r\n')
+            receive = client.start_notify.await_args.args[1]
+            for index, name in [(2, "Guest"), (2, "Guest"), (1, "Home")]:
+                page = {
+                    "msg": "scanWiFi",
+                    "total": 2,
+                    "index": index,
+                    "list": [{"s": name, "r": -60}],
+                }
+                receive(json.dumps(page).encode() + b"\r\n")
+
+        client.write_gatt_char = write
+        self.assertEqual(
+            await FrameBluetoothClient(client).scan_wifi(), [("Home", -60), ("Guest", -60)]
+        )
+        client.stop_notify.assert_awaited_once()
 
     async def test_existing_entry_learns_mac_on_first_update(self):
         hass = self.flow.hass

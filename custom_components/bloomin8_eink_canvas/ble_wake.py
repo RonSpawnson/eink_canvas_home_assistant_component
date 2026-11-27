@@ -3,21 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass
-from ipaddress import IPv4Address
 
-from bleak.backends.client import BaseBleakClient
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 
-from .const import (
-    BLE_CHAR_UUID,
-    BLE_WAKE_PAYLOAD_OFF,
-    BLE_WAKE_PAYLOAD_ON,
-    BLE_WAKE_PULSE_GAP_SECONDS,
-)
+from .bluetooth_client import FrameBluetoothClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,40 +20,6 @@ class BleWakeResult:
     ok: bool
     error: str | None = None
     ip_address: str | None = None
-
-
-async def _read_ip(client: BaseBleakClient) -> str:
-    notify = client.services.get_characteristic("0000fff1-0000-1000-8000-00805f9b34fb")
-    command = client.services.get_characteristic("0000fff2-0000-1000-8000-00805f9b34fb")
-    if notify is None or command is None:
-        raise ValueError("Device information characteristics unavailable")
-
-    address = asyncio.get_running_loop().create_future()
-    buffer = bytearray()
-
-    def receive(chunk: bytearray) -> None:
-        buffer.extend(chunk)
-        while b"\r\n" in buffer and not address.done():
-            line, _, rest = buffer.partition(b"\r\n")
-            buffer[:] = rest
-            try:
-                message = json.loads(line)
-                if message["msg"] != "greet":
-                    continue
-                ip = IPv4Address(message["data"]["sip"])
-            except (KeyError, ValueError, TypeError):
-                continue
-            if not ip.is_unspecified:
-                address.set_result(str(ip))
-        if len(buffer) > 8192:
-            buffer.clear()
-
-    await client.start_notify(notify, receive)
-    # The frame can answer before Wi-Fi has an address. Ask again on the same connection.
-    while not address.done():
-        await client.write_gatt_char(command, b'{"cmd":"getInfo"}\r\n', response=False)
-        await asyncio.wait({address}, timeout=1)
-    return address.result()
 
 
 async def async_ble_wake(
@@ -84,15 +42,9 @@ async def async_ble_wake(
             client = connector.client(path.ble_device, timeout=6)
             await asyncio.wait_for(client.connect(pair=False), timeout=6)
             connected = True
-            char = client.services.get_characteristic(BLE_CHAR_UUID)
-            if char is None:
-                raise ValueError("Wake characteristic unavailable")
-            await client.write_gatt_char(char, BLE_WAKE_PAYLOAD_ON, response=False)
-            try:
-                await asyncio.sleep(BLE_WAKE_PULSE_GAP_SECONDS)
-            finally:
-                await client.write_gatt_char(char, BLE_WAKE_PAYLOAD_OFF, response=False)
-            ip = await _read_ip(client) if read_ip else None
+            frame = FrameBluetoothClient(client)
+            await frame.wake()
+            ip = (await frame.get_info(wait_for_ip=True))["sip"] if read_ip else None
             return BleWakeResult(True, True, ip_address=ip)
         except Exception as err:
             last_error = f"{path.scanner.name}: {type(err).__name__}: {err}"
