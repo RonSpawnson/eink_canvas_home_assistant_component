@@ -5,43 +5,25 @@
 
 ## Getting Started
 
-First things first, you gotta get the canvas on your network.
+### 1. Connect the frame to Wi-Fi
 
-### 1\. Use the BLOOMIN8 Mobile App
+Use the BLOOMIN8 mobile app to connect the frame to your Wi-Fi network.
 
-[](https://apps.apple.com/us/app/bloomin8/id6737453755?platform=iphone) [](https://play.google.com/store/apps/details?id=com.play.mobile.bloomin8)
+### 2. Install the integration from the Marketplace
 
-Use it to:
+[![Open this repository in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=balloobbot&repository=eink_canvas_home_assistant_component&category=integration)
 
-  * Wake the device up with Bluetooth (super useful when it's being sleepy).
-  * Connect it to your WiFi network.
-  * Keep the IP address handy for manual setup.
+1. Select the button above and confirm that you want to add this custom repository.
+2. Install **BLOOMIN8 E-Ink Canvas** from the Marketplace.
+3. Restart Home Assistant.
 
-Home Assistant wakes an offline frame before an action when a connectable Home Assistant Bluetooth proxy is in range. Background refreshes let the frame sleep.
+For manual installation, copy the `custom_components/bloomin8_eink_canvas` folder from this repository into your Home Assistant `custom_components` directory and restart Home Assistant.
 
-### 2\. Install the Integration
+### 3. Add the frame to Home Assistant
 
-<!-- The easy way (HACS), which you should totally do:
-
-1.  Open HACS in Home Assistant.
-2.  Search for "BLOOMIN8 E-Ink Canvas" and install it.
-3.  Restart Home Assistant (we know, it's annoying, but it's the law).
-
-The manual way (if you like living on the edge): -->
-
-1.  Download the latest release from GitHub.
-2.  Unzip and dump the `bloomin8_eink_canvas` folder into your `custom_components` directory.
-3.  Restart. Told you.
-
-### 3\. Add it to Home Assistant
-
-1.  Go to `Settings` \> `Devices & Services`.
-2.  Click `Add Integration` and search for `BLOOMIN8`.
-3.  Choose a frame from the Bluetooth scan, or enter its IP address manually.
-
-From a Bluetooth discovery card, confirm the frame name to start setup. Home Assistant wakes the selected frame through a Bluetooth proxy and reads its Wi-Fi address. If the local connection fails, you can edit the address and retry.
-
-Open the integration's options to change image orientation, fill mode, or background color.
+1. Go to **Settings → Devices & services**.
+2. Select **Add integration** and search for **BLOOMIN8**.
+3. Choose a discovered frame or enter its IP address.
 
 -----
 
