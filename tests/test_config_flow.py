@@ -1,9 +1,12 @@
 """Frame setup, wake behavior, and upgrade tests."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.components.bluetooth.match import BluetoothMatcherIndex
 from homeassistant.config_entries import ConfigEntry
 
 from custom_components import bloomin8_eink_canvas as integration
@@ -33,6 +36,23 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(flow, "_async_mdns_http_candidates", return_value=[HOST])
         )
         self.wake = self.enterContext(patch.object(flow, "_async_ble_wake_and_wait"))
+
+    def test_proxy_service_data_discovery(self):
+        manifest = json.loads(Path(integration.__file__).with_name("manifest.json").read_text())
+        index = BluetoothMatcherIndex()
+        for matcher in manifest["bluetooth"]:
+            index.add(matcher)
+        index.build()
+
+        advertisement = SimpleNamespace(
+            name="Living Room",
+            connectable=True,
+            service_uuids=[],
+            service_data={"0000180a-0000-1000-8000-00805f9b34fb": b""},
+            manufacturer_data={319: bytes.fromhex("0049d083addd4241545430323830")},
+        )
+        self.assertTrue(index.match(advertisement))
+        self.assertTrue(flow._is_probably_bloomin8(advertisement))
 
     async def test_manual_retry_and_save(self):
         self.read.side_effect = [None, INFO]
