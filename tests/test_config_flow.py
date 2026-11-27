@@ -179,7 +179,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             data={"host": HOST, "name": "Kitchen", "mac_address": MAC},
             options={"orientation": "landscape", "fill_mode": "cover", "contain_color": "black"},
             title="Kitchen",
-            minor_version=4,
+            minor_version=5,
             unique_id=MAC,
         )
         registry.async_remove.assert_called_once_with("text.kitchen")
@@ -263,14 +263,18 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         with (
             patch.object(integration, "EinkCanvasApiClient"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
-            patch.object(integration.dr, "async_get"),
+            patch.object(integration.dr, "async_get") as registry,
             patch.object(integration, "async_dispatcher_send"),
         ):
             await integration.async_setup_entry(hass, entry)
             hass.config_entries.async_update_entry.assert_not_called()
-            coordinator.data = INFO
+            coordinator.data = INFO | {"board_model": "AB0128.5", "version": "0.3.1"}
             (listener,) = coordinator.async_add_listener.call_args.args
             listener()
+            metadata = registry.return_value.async_get_or_create.call_args.kwargs
+            self.assertEqual(metadata["sw_version"], "0.3.1")
+            self.assertEqual(metadata["hw_version"], "AB0128.5")
+            self.assertEqual(metadata["serial_number"], "123")
         hass.config_entries.async_update_entry.assert_called_once_with(
             entry, unique_id=MAC, data={"host": HOST, "mac_address": MAC}
         )

@@ -50,7 +50,6 @@ async def async_setup_entry(
         EinkBatterySensor(coordinator, hass, config_entry, host, name),
         EinkStorageSensor(coordinator, hass, config_entry, host, name),
         EinkCurrentImageSensor(coordinator, hass, config_entry, host, name),
-        EinkFirmwareVersionSensor(coordinator, hass, config_entry, host, name),
         EinkWifiSSIDSensor(coordinator, hass, config_entry, host, name),
         EinkScreenResolutionSensor(coordinator, hass, config_entry, host, name),
     ]
@@ -485,24 +484,6 @@ class EinkLogSensor(SensorEntity):
         else:
             self._attr_native_value = "No logs"
             self._attr_extra_state_attributes = {}
-
-
-class EinkFirmwareVersionSensor(EinkBaseCoordinatorSensor):
-    """Firmware version sensor."""
-
-    def __init__(self, coordinator, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, hass, config_entry, host, device_name)
-        self._attr_name = "Firmware Version"
-        self._attr_unique_id = f"eink_display_{host}_firmware_version"
-        self._attr_icon = "mdi:chip"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
-        self._attr_native_value = device_info.get("version", "Unknown") if device_info else "Offline"
-        super()._handle_coordinator_update()
 
 
 class EinkWifiSSIDSensor(EinkBaseCoordinatorSensor):

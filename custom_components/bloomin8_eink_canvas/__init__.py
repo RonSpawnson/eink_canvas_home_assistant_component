@@ -94,7 +94,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version != 1:
         return False
-    if entry.minor_version >= 4:
+    if entry.minor_version >= 5:
         return True
 
     registry = er.async_get(hass)
@@ -102,12 +102,14 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in entities:
         if (
             entity.platform == DOMAIN
-            and entity.domain == Platform.BUTTON
-            and entity.unique_id.endswith("_next_image")
+            and (
+                (entity.domain == Platform.BUTTON and entity.unique_id.endswith("_next_image"))
+                or (entity.domain == Platform.SENSOR and entity.unique_id.endswith("_firmware_version"))
+            )
         ):
             registry.async_remove(entity.entity_id)
-    if entry.minor_version == 3:
-        hass.config_entries.async_update_entry(entry, minor_version=4)
+    if entry.minor_version >= 3:
+        hass.config_entries.async_update_entry(entry, minor_version=5)
         return True
 
     data = dict(entry.data)
@@ -130,7 +132,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in entities:
         if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
             registry.async_remove(entity.entity_id)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=4)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=5)
     return True
 
 
@@ -167,6 +169,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     # This allows non-coordinator entities to update from the same cache.
     signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
 
+    device_registry = dr.async_get(hass)
+
+    @callback
+    def _register_frame(info: dict) -> None:
+        # Partial snapshots must preserve details learned on a previous wake.
+        metadata = {}
+        for source, field in (("version", "sw_version"), ("board_model", "hw_version"), ("sn", "serial_number")):
+            value = info.get(source)
+            if isinstance(value, str) and value.strip():
+                metadata[field] = value.strip()
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, host)},
+            name=name,
+            manufacturer="BLOOMIN8",
+            model="E-Ink Canvas",
+            **metadata,
+        )
+
     @callback
     def _on_coordinator_update() -> None:
         if coordinator.data is not None:
@@ -174,6 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
                 # An upgraded entry can receive its first device info after the frame wakes.
                 hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, CONF_MAC_ADDRESS: mac})
                 hass.config_entries.async_schedule_reload(entry.entry_id)
+            _register_frame(coordinator.data)
             runtime_data.device_info = coordinator.data
             async_dispatcher_send(hass, signal)
 
@@ -181,6 +203,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 
     # Load cached data from disk first (survives HA restarts).
     await coordinator.async_load_cached_data()
+    _register_frame(coordinator.data or {})
     if coordinator.data is not None and runtime_data.device_info is None:
         runtime_data.device_info = coordinator.data
         async_dispatcher_send(hass, signal)
@@ -196,16 +219,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
         coordinator.async_set_updated_data(cached_snapshot)
         runtime_data.device_info = cached_snapshot
         async_dispatcher_send(hass, signal)
-
-    # Create device registration
-    device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, host)},
-        name=name,
-        manufacturer="BLOOMIN8",
-        model="E-Ink Canvas",
-    )
 
     # Register services (only once, on first entry)
     if not hass.services.has_service(DOMAIN, "sleep"):

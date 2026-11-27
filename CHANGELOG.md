@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Device information
+- Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
+
 ### Frame controls
 - Free storage reports a numeric measurement in MB. Update templates that parsed the old Storage state.
 - Find Storage, Sleep, Whistle, and Clear Screen under Configuration on the device page.
