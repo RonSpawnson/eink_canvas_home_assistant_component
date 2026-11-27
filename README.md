@@ -27,7 +27,7 @@ For manual installation, copy the `custom_components/bloomin8_eink_canvas` folde
 
 -----
 
-The device info panel shows the frame manufacturer, model family, firmware version, board model, and serial number when available. The Diagnostics section shows Current Image and Battery.
+The device info panel shows the frame manufacturer, model family, firmware version, board model, and serial number when available. The media player shows the current image filename as its media title. Battery appears under Diagnostics.
 
 ## What You Can Do With It
 

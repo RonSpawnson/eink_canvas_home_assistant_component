@@ -47,7 +47,6 @@ async def async_setup_entry(
         EinkLastUpdateSensor(coordinator, hass, config_entry, host, name),
         EinkBatterySensor(coordinator, hass, config_entry, host, name),
         EinkStorageSensor(coordinator, hass, config_entry, host, name),
-        EinkCurrentImageSensor(coordinator, hass, config_entry, host, name),
         EinkWifiSSIDSensor(coordinator, hass, config_entry, host, name),
         EinkScreenResolutionSensor(coordinator, hass, config_entry, host, name),
     ]
@@ -263,36 +262,6 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
                     "fs_ready": device_info.get("fs_ready", False),
                     "storage_status": "healthy" if usage_percent < 90 else "warning" if usage_percent < 95 else "critical",
                 }
-
-        super()._handle_coordinator_update()
-
-
-class EinkCurrentImageSensor(EinkBaseCoordinatorSensor):
-    """Current image sensor."""
-
-    def __init__(self, coordinator, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, hass, config_entry, host, device_name)
-        self._attr_name = "Current Image"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_unique_id = f"eink_display_{host}_current_image"
-        self._attr_icon = "mdi:image"
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
-        if device_info and device_info.get("image"):
-            image_path = device_info.get("image", "")
-            image_name = image_path.split("/")[-1] if "/" in image_path else image_path
-            self._attr_native_value = image_name
-            self._attr_extra_state_attributes = {
-                "full_path": image_path,
-                "image_url": f"http://{self._host}{image_path}",
-                "next_time": device_info.get("next_time"),
-            }
-        else:
-            self._attr_native_value = "None"
-            self._attr_extra_state_attributes = {}
 
         super()._handle_coordinator_update()
 

@@ -95,7 +95,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version != 1:
         return False
-    if entry.minor_version >= 6:
+    if entry.minor_version >= 7:
         return True
 
     registry = er.async_get(hass)
@@ -105,12 +105,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entity.platform == DOMAIN
             and (
                 (entity.domain == Platform.BUTTON and entity.unique_id.endswith("_next_image"))
-                or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info")))
+                or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info", "_current_image")))
             )
         ):
             registry.async_remove(entity.entity_id)
     if entry.minor_version >= 3:
-        hass.config_entries.async_update_entry(entry, minor_version=6)
+        hass.config_entries.async_update_entry(entry, minor_version=7)
         return True
 
     data = dict(entry.data)
@@ -133,7 +133,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in entities:
         if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
             registry.async_remove(entity.entity_id)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=6)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=7)
     return True
 
 

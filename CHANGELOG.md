@@ -11,7 +11,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
 
 ### Device information
-- Find Current Image and Battery under Diagnostics on the frame’s device page.
+- Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.
 - Connectivity replaces the Device Info sensor. Update automations to use the new binary sensor. Bluetooth presence determines availability when Bluetooth tracking is enabled.
 - Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
 
