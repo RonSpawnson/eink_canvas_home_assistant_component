@@ -65,7 +65,7 @@ The media browser lists frame galleries alongside Home Assistant Media.
   * **Weather Display:** Show a sunny image when it's nice out, or a rainy one when it's gloomy.
   * **Evening Wind-down:** Switch to calm, minimalist art when your "Goodnight" scene runs.
   * **Smart Sleep:** Automatically adjust sleep duration based on season or schedule.
-  * **Storage Monitoring:** Find the Free storage sensor under Configuration. It shows the space available for images in MB.
+  * **Storage Monitoring:** Find the Free storage sensor under Diagnostics. It shows the space available for images in MB.
 
 -----
 

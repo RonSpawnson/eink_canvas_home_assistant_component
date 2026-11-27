@@ -216,7 +216,7 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
         """Initialize the sensor."""
         super().__init__(coordinator, hass, config_entry, host, device_name)
         self._attr_name = "Free storage"
-        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self._attr_unique_id = f"eink_display_{host}_storage"
         self._attr_icon = "mdi:harddisk"
 
