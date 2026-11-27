@@ -64,6 +64,10 @@ _BROWSE_IMAGE_CACHE_TTL_SECONDS = 30 * 60
 _BROWSE_IMAGE_CACHE_MAX_ITEMS = 256
 
 
+def _gallery_title(name: str) -> str:
+    return "Default gallery" if name == "default" else name
+
+
 def _media_source_images_only_filter(item: BrowseMedia) -> bool:
     """Filter for media_source browsing: keep only images.
 
@@ -744,10 +748,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
         """Browse media - show device galleries and local media."""
         try:
-            if media_content_id is None:
+            if media_content_id in (None, "", "device_galleries"):
                 return await self._browse_root()
-            elif media_content_id == "device_galleries":
-                return await self._browse_galleries()
             elif media_content_id.startswith("gallery:"):
                 gallery_name = media_content_id[8:]
                 return await self._browse_gallery_images(gallery_name)
@@ -798,62 +800,32 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     async def _browse_root(self) -> BrowseMedia:
         """Browse root level - show device galleries and local media."""
+        galleries = await self._config_entry.runtime_data.api_client.get_galleries()
         children = [
             BrowseMedia(
-                title="Device Galleries",
+                title=_gallery_title(name),
                 media_class=MediaClass.DIRECTORY,
                 media_content_type="directory",
-                media_content_id="device_galleries",
+                media_content_id=f"gallery:{name}",
                 can_play=False,
                 can_expand=True,
-                thumbnail=None,
-            ),
-            BrowseMedia(
-                title="Home Assistant Media",
-                media_class=MediaClass.DIRECTORY,
-                media_content_type="directory",
-                media_content_id="local_media",
-                can_play=False,
-                can_expand=True,
-                thumbnail=None,
-            ),
+            )
+            for gallery in galleries
+            if (name := gallery.get("name"))
         ]
-
+        children.append(BrowseMedia(
+            title="Home Assistant Media",
+            media_class=MediaClass.DIRECTORY,
+            media_content_type="directory",
+            media_content_id="local_media",
+            can_play=False,
+            can_expand=True,
+        ))
         return BrowseMedia(
             title="Media Browser",
             media_class=MediaClass.DIRECTORY,
             media_content_type="directory",
             media_content_id="",
-            can_play=False,
-            can_expand=True,
-            children=children,
-        )
-
-    async def _browse_galleries(self) -> BrowseMedia:
-        """Browse available galleries."""
-        runtime_data = self._config_entry.runtime_data
-        api_client = runtime_data.api_client
-
-        galleries_data = await api_client.get_galleries()
-        children = []
-
-        for gallery in galleries_data:
-            gallery_name = gallery.get("name", "")
-            children.append(BrowseMedia(
-                title=gallery_name,
-                media_class=MediaClass.DIRECTORY,
-                media_content_type="directory",
-                media_content_id=f"gallery:{gallery_name}",
-                can_play=False,
-                can_expand=True,
-                thumbnail=None,
-            ))
-
-        return BrowseMedia(
-            title="Device Galleries",
-            media_class=MediaClass.DIRECTORY,
-            media_content_type="directory",
-            media_content_id="device_galleries",
             can_play=False,
             can_expand=True,
             children=children,
@@ -893,7 +865,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             ))
 
         return BrowseMedia(
-            title=f"Gallery: {gallery_name}",
+            title=_gallery_title(gallery_name),
             media_class=MediaClass.DIRECTORY,
             media_content_type="directory",
             media_content_id=f"gallery:{gallery_name}",

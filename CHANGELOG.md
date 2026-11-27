@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Media browser
+- Open frame galleries from the top level. The built-in gallery appears as Default gallery.
+
 ### Device information
 - Find the firmware version, board model, and serial number on the device page. The standalone Firmware Version sensor is removed.
 

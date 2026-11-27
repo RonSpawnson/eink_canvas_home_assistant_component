@@ -75,7 +75,7 @@ These are Home Assistant core services (not `bloomin8_eink_canvas.*`), but they 
   * `media_player.play_media`: Send an image to the Canvas via the media player entity.
   * `button.press`: Press button entities exposed by the integration (e.g., Sleep, Refresh Info, Wake Bluetooth).
 
-**Media Browser:** Browse your device's galleries or upload new images directly from the Home Assistant media browser. It's slick.
+**Media Browser:** Open a frame gallery directly from the top level, or choose Home Assistant Media to browse other image sources.
 
 
 **Display a new family photo every morning:**
