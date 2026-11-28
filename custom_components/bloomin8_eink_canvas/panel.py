@@ -144,6 +144,7 @@ def _ws_frames(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
                 "id": entry.entry_id,
                 "name": entry.title,
                 "entity_id": player.entity_id if player is not None else None,
+                "library_synced": _library(_frame(hass, entry.entry_id)).synced,
             })
     connection.send_result(msg["id"], frames)
 

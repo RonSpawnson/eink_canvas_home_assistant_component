@@ -120,7 +120,11 @@ class Bloomin8LibraryPanel extends LitElement {
     this._playlist = undefined;
     this._closeGallery();
     this._closeDraft();
-    await Promise.all([this._loadGalleries(), this._loadPlaylists()]);
+    if (this._frames.find((frame) => frame.id === id)?.library_synced === false) {
+      await this._syncLibrary(true);
+    } else {
+      await Promise.all([this._loadGalleries(), this._loadPlaylists()]);
+    }
   }
 
   _updateNextTrack() {
@@ -143,15 +147,6 @@ class Bloomin8LibraryPanel extends LitElement {
     this._playlist = undefined;
     this._closeGallery();
     this._closeDraft();
-  }
-
-  _back() {
-    if (this._gallery) this._closeGallery();
-    else if (this._adding) this._adding = false;
-    else if (this._draft) {
-      if (this._canLeaveDraft()) this._closeDraft();
-    } else if (this._playlist) this._playlist = undefined;
-    else this._framesPage();
   }
 
   _closeGallery() {
@@ -376,13 +371,19 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _refresh() {
-    this._run(async () => {
-      this._syncing = true;
+    this._run(() => this._syncLibrary());
+  }
+
+  async _syncLibrary(initial = false) {
+    this._syncing = initial ? "initial" : "refresh";
+    try {
       let result;
       try {
         result = await this._call("library/refresh");
+        this._frames = this._frames.map((frame) => frame.id === this._frameId
+          ? { ...frame, library_synced: true }
+          : frame);
       } finally {
-        this._syncing = false;
         await Promise.all([this._loadGalleries(), this._loadPlaylists()]);
       }
       if (this._gallery) {
@@ -396,9 +397,11 @@ class Bloomin8LibraryPanel extends LitElement {
           ? await this._call("playlists", { name })
           : undefined;
       }
-      this._notice = "Library refreshed.";
+      if (!initial) this._notice = "Library refreshed.";
       if (result.missing_previews) this._error = `Could not cache ${result.missing_previews} photo previews. Refresh to try again.`;
-    });
+    } finally {
+      this._syncing = undefined;
+    }
   }
 
   _breadcrumbs() {
@@ -423,7 +426,7 @@ class Bloomin8LibraryPanel extends LitElement {
     if (this._adding) links.push(["Add images"]);
     if (this._gallery) links.push([this._gallery]);
     return html`
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <nav class="breadcrumbs breadcrumb-toolbar" aria-label="Breadcrumb">
         <ol>
           ${links.map(([name, go], index) => html`
             <li>${index === links.length - 1
@@ -435,8 +438,14 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   render() {
-    return html`
-      <link rel="stylesheet" href=${stylesheet.href}>
+    const page = this._syncing ? html`
+      <main class="synchronizing">
+        <div role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <h1>${this._syncing === "initial" ? "Loading initial data" : "Refreshing library"}</h1>
+          <p>Syncing galleries, photo previews, and playlists…</p>
+        </div>
+      </main>` : html`
       <header class="page-header">
         <button class="menu" aria-label="Open sidebar" ?hidden=${!this.narrow}
           @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>
@@ -448,6 +457,7 @@ class Bloomin8LibraryPanel extends LitElement {
             @click=${this._refresh}>Refresh library</wa-button>` : nothing}
       </header>
       ${this._frameId ? html`
+        ${this._breadcrumbs()}
         <nav class="tabs" aria-label="Frame library">
           <button aria-pressed=${this._tab === "galleries"} ?disabled=${this._busy}
             @click=${() => this._openTab("galleries")}>Galleries</button>
@@ -455,18 +465,12 @@ class Bloomin8LibraryPanel extends LitElement {
             @click=${() => this._openTab("playlists")}>Playlists</button>
         </nav>` : nothing}
       <main aria-busy=${Boolean(this._busy)}>
-        ${this._frameId ? html`
-          <div class="navigation">
-            <button class="back" ?disabled=${this._busy} @click=${this._back}>← Back</button>
-            ${this._breadcrumbs()}
-          </div>` : nothing}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         ${this._notice ? html`<p class="message" role="status">${this._notice}</p>` : nothing}
-        ${this._busy ? html`<p class="loading" role="status">${this._syncing
-          ? "Syncing galleries, photo previews, and playlists…"
-          : "Working…"}</p>` : nothing}
+        ${this._busy ? html`<p class="loading" role="status">Working…</p>` : nothing}
         ${this._frameId ? this._renderPage() : this._renderFrames()}
       </main>`;
+    return html`<link rel="stylesheet" href=${stylesheet.href}>${page}`;
   }
 
   _renderFrames() {

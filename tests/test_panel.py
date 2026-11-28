@@ -38,6 +38,24 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.assertTrue(show.call_args.kwargs["require_admin"])
         self.assertNotIn("config_panel_domain", show.call_args.kwargs)
 
+    def test_frames_reports_library_sync_state(self):
+        self.hass.config_entries.async_entries.return_value = [
+            Mock(entry_id="one", title="Living Room", state=panel.ConfigEntryState.LOADED),
+        ]
+        self.library.galleries = {}
+        for synced in (False, True):
+            with self.subTest(synced=synced):
+                self.library.synced = synced
+                unwrap(panel._ws_frames)(self.hass, self.connection, {"id": 1})
+                self.assertEqual(
+                    self.connection.send_result.call_args.args,
+                    (1, [{
+                        "id": "one", "name": "Living Room", "entity_id": None,
+                        "library_synced": synced,
+                    }]),
+                )
+        self.api.get_galleries.assert_not_called()
+
     async def test_gallery_browses_complete_cache_without_a_frame_request(self):
         self.library.galleries = {"travel": {"photo.jpg": {}, "older.jpg": {}}}
         self.library.image.side_effect = [{"preview": "cached"}, {}]
