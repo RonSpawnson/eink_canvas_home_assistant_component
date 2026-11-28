@@ -83,7 +83,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
     )
     hass.data[_MODULE_URL] = f"{_ASSET_URL}/panel.js?v={revision}"
     hass.http.register_view(PanelImageUploadView)
-    for command in (_ws_frames, _ws_galleries, _ws_playlists, _ws_refresh, _ws_update):
+    for command in (_ws_frames, _ws_galleries, _ws_playlists, _ws_refresh, _ws_preview, _ws_update):
         websocket_api.async_register_command(hass, command)
 
 
@@ -262,6 +262,27 @@ async def _ws_refresh(
     missing_previews = await _library(runtime).async_refresh()
     await runtime.coordinator.async_refresh_playlists()
     connection.send_result(msg["id"], {"missing_previews": missing_previews})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/library/preview",
+        **_ENTRY,
+        vol.Required("path"): _IMAGE_PATH,
+    }
+)
+@websocket_api.async_response
+async def _ws_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    entry_id = msg["entry_id"]
+    path = msg["path"]
+    library = _library(_frame(hass, entry_id))
+    player = _media_player(hass, entry_id)
+    if player is None or not await library.async_refresh_preview(path):
+        raise HomeAssistantError("Could not fetch this photo from the frame.")
+    connection.send_result(msg["id"], _image(path, player, library))
 
 
 @websocket_api.require_admin

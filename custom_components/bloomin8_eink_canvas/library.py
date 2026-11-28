@@ -49,10 +49,13 @@ class FrameLibrary:
             self.synced = cached["synced"]
 
     def image(self, path: str) -> dict:
+        return self._image_entry(path) or {}
+
+    def _image_entry(self, path: str) -> dict | None:
         parts = path.split("/")
         if len(parts) == 4 and parts[:2] == ["", "gallerys"]:
-            return self.galleries.get(parts[2], {}).get(parts[3], {})
-        return {}
+            return self.galleries.get(parts[2], {}).get(parts[3])
+        return None
 
     async def async_get_preview(self, path: str) -> bytes | None:
         if not (key := self.image(path).get("preview")):
@@ -63,6 +66,17 @@ class FrameLibrary:
             )
         except OSError:
             return None
+
+    async def async_refresh_preview(self, path: str) -> bool:
+        async with self._lock:
+            image = self._image_entry(path)
+            if image is None:
+                return False
+            await self._api.async_ensure_awake()
+            if not await self._async_cache_preview(path, image):
+                return False
+            await self._async_save()
+            return True
 
     async def _async_save(self) -> None:
         await self._store.async_save({"galleries": self.galleries, "synced": self.synced})

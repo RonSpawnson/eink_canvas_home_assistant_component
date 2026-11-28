@@ -25,7 +25,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
         with patch.object(panel.websocket_api, "async_register_command") as register:
             await panel.async_setup_panel(self.hass)
-        self.assertEqual(register.call_count, 5)
+        self.assertEqual(register.call_count, 6)
         self.hass.http.register_view.assert_called_once_with(panel.PanelImageUploadView)
         with (
             patch.object(panel.frontend, "async_panel_exists", side_effect=[False, True]),
@@ -111,6 +111,21 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         )
         self.api.get_playlists.assert_not_called()
         self.api.get_playlist.assert_not_called()
+
+    async def test_preview_retry_returns_the_refreshed_thumbnail(self):
+        path = "/gallerys/travel/photo.jpg"
+        self.library.async_refresh_preview = AsyncMock(return_value=True)
+        self.library.image.return_value = {"preview": "repaired"}
+        player = Mock()
+        player.get_browse_image_url.return_value = "/api/repaired-preview"
+        with patch.object(panel, "_media_player", return_value=player):
+            await unwrap(panel._ws_preview)(
+                self.hass, self.connection, {"id": 1, "entry_id": "one", "path": path},
+            )
+        self.library.async_refresh_preview.assert_awaited_once_with(path)
+        self.connection.send_result.assert_called_once_with(
+            1, {"name": "photo.jpg", "path": path, "thumbnail": "/api/repaired-preview"},
+        )
 
     async def test_playlist_save_targets_one_frame_and_reports_failure(self):
         other_api = AsyncMock()

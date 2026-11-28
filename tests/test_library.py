@@ -72,6 +72,23 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.cache.galleries, {"default": {"saved.jpg": {}}})
         self.store.async_save.assert_not_awaited()
 
+    async def test_refresh_preview_repairs_one_cached_photo(self):
+        path = "/gallerys/default/photo.jpg"
+        self.cache.galleries = {"default": {"photo.jpg": {}, "other.jpg": {}}}
+        self.assertFalse(await self.cache.async_refresh_preview("/gallerys/default/deleted.jpg"))
+        self.api.async_ensure_awake.assert_not_awaited()
+
+        image = BytesIO()
+        Image.new("RGB", (620, 800)).save(image, format="PNG")
+        self.api.get_image_bytes.return_value = image.getvalue()
+        self.assertTrue(await self.cache.async_refresh_preview(path))
+        self.api.get_image_bytes.assert_awaited_once_with(path, wake=False, check_reachable=False)
+        self.api.get_galleries.assert_not_awaited()
+        self.assertEqual(self.cache.galleries["default"]["other.jpg"], {})
+        self.store.async_save.assert_awaited_once()
+        with Image.open(BytesIO(await self.cache.async_get_preview(path))) as preview:
+            self.assertEqual(max(preview.size), 480)
+
     async def test_batch_delete_removes_only_files_the_frame_deleted(self):
         self.cache.galleries = {"default": {"a.jpg": {}, "b.jpg": {}}}
         self.api.delete_image.side_effect = [True, False]

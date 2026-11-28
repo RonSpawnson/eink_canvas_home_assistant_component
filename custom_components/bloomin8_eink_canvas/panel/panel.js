@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "https://cdn.jsdelivr.net/npm/lit@3.3.
 import "https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.1.0/dist-cdn/components/button/button.js";
 
 const DOMAIN = "bloomin8_eink_canvas";
+const DIALOG_HISTORY_KEY = "bloomin8Dialog";
 const NEXT_TRACK = 32;
 const SECONDS_PER_HOUR = 60 * 60;
 const DEFAULT_DURATION = 3 * SECONDS_PER_HOUR;
@@ -64,7 +65,19 @@ class Bloomin8LibraryPanel extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._navigationWindow = window;
+    try {
+      // Home Assistant handles browser navigation in the window that hosts the panel.
+      if (window.parent.history) this._navigationWindow = window.parent;
+    } catch {}
+    this._navigationPath = this._navigationWindow.location.pathname;
+    this._navigationWindow.addEventListener("popstate", this._onPopState);
     this._initialize();
+  }
+
+  disconnectedCallback() {
+    this._navigationWindow.removeEventListener("popstate", this._onPopState);
+    super.disconnectedCallback();
   }
 
   _initialize() {
@@ -213,6 +226,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._uploadDraft = { file, gallery, url: URL.createObjectURL(file), framing: "default" };
     await this.updateComplete;
     this.renderRoot.querySelector(".upload-preview")?.showModal();
+    this._syncDialogHistory();
   }
 
   _closeUpload() {
@@ -419,6 +433,31 @@ class Bloomin8LibraryPanel extends LitElement {
     this._previewImage = image;
     await this.updateComplete;
     this.renderRoot.querySelector(".photo-preview")?.showModal();
+    this._syncDialogHistory();
+    if (!image.thumbnail && this._previewImage === image) this._retryPreview();
+  }
+
+  async _retryPreview() {
+    const image = this._previewImage;
+    if (!image || image.loading) return;
+    const pending = { ...image, thumbnail: null, loading: true };
+    this._previewImage = pending;
+    try {
+      const refreshed = await this._call("library/preview", { path: image.path });
+      if (this._previewImage !== pending) return;
+      if (!refreshed.thumbnail) throw new Error("Preview unavailable");
+      const url = new URL(refreshed.thumbnail, document.baseURI);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        // The repaired preview can have the same URL as the failed request.
+        url.searchParams.set("_", Date.now());
+      }
+      refreshed.thumbnail = url.href;
+      this._previewImage = { ...refreshed, retried: true };
+      this._images = this._images.map((photo) => photo.path === image.path ? refreshed : photo);
+      this._libraryImages = this._libraryImages.map((photo) => photo.path === image.path ? refreshed : photo);
+    } catch {
+      if (this._previewImage === pending) this._previewImage = { ...image, thumbnail: null };
+    }
   }
 
   _play(operation, fields, notice, onSuccess) {
@@ -493,15 +532,56 @@ class Bloomin8LibraryPanel extends LitElement {
 
   updated() {
     const dialog = this.renderRoot.querySelector(".library-dialog");
-    if (!dialog) return;
-    if (!dialog.open) {
-      dialog.showModal();
-    } else if (this._dialogView !== dialog.dataset.view) {
-      dialog.scrollTop = 0;
-      dialog.querySelector("#library-dialog-title").focus({ preventScroll: true });
+    if (dialog) {
+      if (!dialog.open) {
+        dialog.showModal();
+      } else if (this._dialogView !== dialog.dataset.view) {
+        dialog.scrollTop = 0;
+        dialog.querySelector("#library-dialog-title").focus({ preventScroll: true });
+      }
+      this._dialogView = dialog.dataset.view;
     }
-    this._dialogView = dialog.dataset.view;
+    this._syncDialogHistory();
   }
+
+  _syncDialogHistory() {
+    if (!this.isConnected || this._historyReturning) return;
+    const { history, location } = this._navigationWindow;
+    if (location.pathname !== this._navigationPath) return;
+    const open = this.renderRoot.querySelector("dialog[open]");
+    const marked = history.state?.[DIALOG_HISTORY_KEY];
+    if (open && !marked) {
+      // One history entry keeps Back inside the panel while a dialog is open.
+      history.pushState({ ...history.state, [DIALOG_HISTORY_KEY]: true }, "");
+    } else if (!open && marked) {
+      this._historyReturning = true;
+      history.back();
+    }
+  }
+
+  _onPopState = () => {
+    const returning = this._historyReturning;
+    this._historyReturning = false;
+    const { history, location } = this._navigationWindow;
+    if (location.pathname !== this._navigationPath) return;
+    if (history.state?.[DIALOG_HISTORY_KEY]) {
+      if (!this.renderRoot.querySelector("dialog[open]")) {
+        const state = { ...history.state };
+        delete state[DIALOG_HISTORY_KEY];
+        history.replaceState(state, "");
+      }
+      return;
+    }
+    if (!returning) {
+      const photo = this.renderRoot.querySelector(".photo-dialog[open]");
+      if (photo) {
+        if (!this._busy || !photo.classList.contains("upload-preview")) photo.close();
+      } else if (this._section) {
+        this._backFromSection();
+      }
+    }
+    this._syncDialogHistory();
+  };
 
   _dialogHeading(title) {
     const back = this._gallery || this._draft || (this._playlist && this._section === "playlists");
@@ -695,9 +775,17 @@ class Bloomin8LibraryPanel extends LitElement {
           <h2>Photo preview</h2>
           <button aria-label="Close preview" @click=${(event) => event.currentTarget.closest("dialog").close()}>×</button>
         </div>
-        ${preview.thumbnail ? this._thumbnail(preview) : html`<p class="empty">Preview unavailable.</p>`}
+        ${preview.thumbnail ? html`
+          <img src=${preview.thumbnail} alt="Selected photo" @error=${() => {
+            if (this._previewImage !== preview) return;
+            if (preview.retried) this._previewImage = { ...preview, thumbnail: null };
+            else this._retryPreview();
+          }}>
+        ` : preview.loading ? html`<p class="empty" role="status">Fetching photo…</p>` : html`
+          <p class="empty">Preview unavailable.</p>
+          <wa-button size="small" appearance="outlined" @click=${this._retryPreview}>Retry preview</wa-button>`}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
-        <wa-button ?disabled=${this._busy} @click=${(event) => {
+        <wa-button ?disabled=${this._busy || preview.loading} @click=${(event) => {
           const dialog = event.currentTarget.closest("dialog");
           this._play("show_image", { path: preview.path }, "Image sent to the frame.", () => dialog.close());
         }}>Send to canvas</wa-button>
