@@ -86,6 +86,32 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_playlist_covers_use_the_first_cached_preview(self):
+        self.coordinator.cached_playlists.return_value = [{"name": "Family"}, {"name": "Empty"}]
+        self.coordinator.cached_playlist.side_effect = [
+            {"list": [
+                {"name": "/gallerys/travel/missing.jpg"},
+                {"name": "/gallerys/travel/photo.jpg"},
+                {"name": "/gallerys/travel/later.jpg"},
+            ]},
+            None,
+        ]
+        self.library.image.side_effect = [{}, {"preview": "cached"}]
+        player = Mock()
+        player.get_browse_image_url.return_value = "/api/preview"
+        with patch.object(panel, "_media_player", return_value=player):
+            await unwrap(panel._ws_playlists)(
+                self.hass, self.connection, {"id": 1, "entry_id": "one"},
+            )
+        self.connection.send_result.assert_called_once_with(
+            1, [{"name": "Family", "thumbnail": "/api/preview"}, {"name": "Empty", "thumbnail": None}],
+        )
+        player.get_browse_image_url.assert_called_once_with(
+            panel.PREVIEW_MEDIA_TYPE, "cached", media_image_id="/gallerys/travel/photo.jpg"
+        )
+        self.api.get_playlists.assert_not_called()
+        self.api.get_playlist.assert_not_called()
+
     async def test_playlist_save_targets_one_frame_and_reports_failure(self):
         other_api = AsyncMock()
         self.hass.data[panel.DOMAIN]["two"] = panel.RuntimeData("other", other_api, Mock())

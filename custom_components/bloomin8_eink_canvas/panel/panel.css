@@ -167,6 +167,43 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
 .selectable { position: relative; cursor: pointer; }
 .selectable input { position: absolute; inset: 6px 6px auto auto; min-height: auto; width: 22px; height: 22px; accent-color: var(--danger); }
 .thumbnail img, .item-preview img { width: 100%; height: 100%; object-fit: contain; }
+.library-title { font-size: 26px; margin-bottom: 10px; }
+.library-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-weight: 650;
+}
+.library-playlists-link { display: flex; justify-content: space-between; width: 100%; font-size: 16px; }
+.library-chevron {
+  width: 8px;
+  height: 8px;
+  margin-inline: 3px;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.playlist-covers {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(136px, 43vw, 208px);
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 3px 8px;
+}
+.playlist-cover { padding: 0; overflow: hidden; text-align: start; border-radius: 12px; }
+.playlist-cover .thumbnail { position: relative; aspect-ratio: 16 / 10; }
+.playlist-cover img { position: absolute; inset: 0; object-fit: cover; }
+.playlist-placeholder { display: grid; place-content: center; height: 100%; color: var(--muted); font-size: 26px; }
+.playlist-label { display: block; padding: 7px 10px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-photos { margin-top: 16px; }
+.library-photos .image { border-radius: 8px; }
+.library-photos .image-grid { gap: 8px; }
+.library-photos .thumbnail { aspect-ratio: 1; }
+.library-photos .thumbnail img { object-fit: cover; }
 .photo-choice input {
   appearance: none;
   display: grid;
@@ -269,6 +306,7 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
     overflow: auto;
   }
   .breadcrumb-overflow button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+  .library-photos .image-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   main { padding: 12px 12px 40px; }
   section { padding: 12px; }
 }

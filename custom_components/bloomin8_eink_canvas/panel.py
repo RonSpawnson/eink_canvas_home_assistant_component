@@ -217,15 +217,27 @@ async def _ws_playlists(
     entry_id = msg["entry_id"]
     runtime = _frame(hass, entry_id)
     coordinator = runtime.coordinator
+    library = _library(runtime)
+    player = _media_player(hass, entry_id)
     if "name" not in msg:
-        connection.send_result(msg["id"], coordinator.cached_playlists())
+        playlists = []
+        for summary in coordinator.cached_playlists():
+            thumbnail = None
+            if player is not None:
+                details = coordinator.cached_playlist(summary["name"]) or {}
+                for item in details.get("list", []):
+                    if not isinstance(item, dict) or not isinstance(path := item.get("name"), str):
+                        continue
+                    if preview := library.image(path).get("preview"):
+                        thumbnail = player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
+                        break
+            playlists.append(summary | {"thumbnail": thumbnail})
+        connection.send_result(msg["id"], playlists)
         return
 
     playlist = coordinator.cached_playlist(msg["name"])
     if playlist is None:
         raise HomeAssistantError("Refresh the library to load this playlist.")
-    library = _library(runtime)
-    player = _media_player(hass, entry_id)
     items = []
     for item in playlist["list"]:
         if not isinstance(item, dict):
