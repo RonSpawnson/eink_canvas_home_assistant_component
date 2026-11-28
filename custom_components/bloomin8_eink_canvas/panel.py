@@ -161,7 +161,11 @@ def _ws_frames(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
                 "id": entry.entry_id,
                 "name": entry.title,
                 "entity_id": player.entity_id if player is not None else None,
-                "library_synced": _library(runtime).synced,
+                "battery_entity_id": er.async_get(hass).async_get_entity_id(
+                    "sensor", DOMAIN, f"eink_display_{runtime.frame_id}_battery"
+                ),
+                "battery": (runtime.coordinator.data or {}).get("battery"),
+                "library_synced": _library(runtime).synced and runtime.coordinator.playlists_cached,
                 "screen": {
                     "width": width,
                     "height": height,
@@ -254,13 +258,15 @@ async def _ws_playlists(
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/library/refresh", **_ENTRY})
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/library/refresh", **_ENTRY, vol.Optional("wake", default=True): bool,
+})
 @websocket_api.async_response
 async def _ws_refresh(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     runtime = _frame(hass, msg["entry_id"])
-    missing_previews = await runtime.async_refresh_library()
+    missing_previews = await runtime.async_refresh_library(wake=msg.get("wake", True))
     connection.send_result(msg["id"], {"missing_previews": missing_previews})
 
 
@@ -270,6 +276,7 @@ async def _ws_refresh(
         vol.Required("type"): f"{DOMAIN}/library/preview",
         **_ENTRY,
         vol.Required("path"): _IMAGE_PATH,
+        vol.Optional("wake", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -280,7 +287,7 @@ async def _ws_preview(
     path = msg["path"]
     library = _library(_frame(hass, entry_id))
     player = _media_player(hass, entry_id)
-    if player is None or not await library.async_refresh_preview(path):
+    if player is None or not await library.async_refresh_preview(path, wake=msg.get("wake", True)):
         raise HomeAssistantError("Could not fetch this photo from the frame.")
     connection.send_result(msg["id"], _image(path, player, library))
 

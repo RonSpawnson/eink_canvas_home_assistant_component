@@ -62,6 +62,12 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertEqual(await restored.async_refresh(), 0)
         self.api.get_image_bytes.assert_not_awaited()
 
+        self.api.get_gallery_images.side_effect = [
+            page | {"data": [{"name": row["name"]} for row in page["data"]]} for page in pages
+        ]
+        self.assertEqual(await restored.async_refresh(), 0)
+        self.api.get_image_bytes.assert_not_awaited()
+
     async def test_incomplete_refresh_preserves_cached_gallery(self):
         self.cache.galleries = {"default": {"saved.jpg": {}}}
         self.api.get_galleries.return_value = [{"name": "default"}]
@@ -83,7 +89,7 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         }
         path = "/gallerys/default/photo.jpg"
 
-        await self.cache.async_refresh(cache_previews=False)
+        await self.cache.async_refresh(cache_previews=False, wake=False)
         self.assertTrue(self.cache.synced)
         self.assertIsNone(await self.cache.async_get_preview(path))
         self.api.get_image_bytes.assert_not_awaited()
@@ -92,7 +98,7 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         await self.cache.async_cache_missing_previews()
         self.assertIsNotNone(await self.cache.async_get_preview(path))
         self.assertEqual(self.on_change.call_count, 2)
-        self.api.async_ensure_awake.assert_awaited_once()
+        self.api.async_ensure_awake.assert_not_awaited()
         self.api.get_galleries.assert_awaited_once()
 
     async def test_refresh_preview_repairs_one_cached_photo(self):
@@ -111,6 +117,20 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.store.async_save.assert_awaited_once()
         with Image.open(BytesIO(await self.cache.async_get_preview(path))) as preview:
             self.assertEqual(max(preview.size), 480)
+        self.assertTrue(await self.cache.async_refresh_preview(path))
+        self.api.get_image_bytes.assert_awaited_once_with(path, wake=False, check_reachable=False)
+
+    async def test_automatic_library_reads_leave_sleeping_frame_asleep(self):
+        path = "/gallerys/default/photo.jpg"
+        self.cache.galleries = {"default": {"photo.jpg": {}}}
+        self.api.async_is_reachable.return_value = False
+        with self.assertRaisesRegex(HomeAssistantError, "asleep or unreachable"):
+            await self.cache.async_refresh(cache_previews=False, wake=False)
+        await self.cache.async_cache_missing_previews()
+        self.assertFalse(await self.cache.async_refresh_preview(path, wake=False))
+        self.api.async_ensure_awake.assert_not_awaited()
+        self.api.get_galleries.assert_not_awaited()
+        self.api.get_image_bytes.assert_not_awaited()
 
     async def test_batch_delete_removes_only_files_the_frame_deleted(self):
         self.cache.galleries = {"default": {"a.jpg": {}, "b.jpg": {}}}

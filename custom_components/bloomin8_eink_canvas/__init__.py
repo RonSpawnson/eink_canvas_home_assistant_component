@@ -84,11 +84,11 @@ class RuntimeData:
         async with self._library_sync_lock:
             needs_index = not library.synced
             if needs_index:
-                await library.async_refresh(cache_previews=False)
+                await library.async_refresh(cache_previews=False, wake=False)
             try:
                 if not self.coordinator.playlists_cached:
-                    if not needs_index:
-                        await self.api_client.async_ensure_awake()
+                    if not needs_index and not await self.api_client.async_is_reachable():
+                        raise HomeAssistantError("The frame is asleep or unreachable.")
                     await self.coordinator.async_refresh_playlists()
             finally:
                 if needs_index:
@@ -98,11 +98,11 @@ class RuntimeData:
                         eager_start=False,
                     )
 
-    async def async_refresh_library(self) -> int:
+    async def async_refresh_library(self, *, wake: bool = True) -> int:
         if self.library is None:
             raise HomeAssistantError("Frame library is unavailable.")
         async with self._library_sync_lock:
-            missing = await self.library.async_refresh()
+            missing = await self.library.async_refresh(wake=wake)
             await self.coordinator.async_refresh_playlists()
             return missing
 

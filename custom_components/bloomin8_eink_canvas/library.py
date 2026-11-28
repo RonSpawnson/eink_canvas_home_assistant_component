@@ -72,12 +72,16 @@ class FrameLibrary:
         except OSError:
             return None
 
-    async def async_refresh_preview(self, path: str) -> bool:
+    async def async_refresh_preview(self, path: str, *, wake: bool = True) -> bool:
         async with self._lock:
             image = self._image_entry(path)
             if image is None:
                 return False
-            await self._api.async_ensure_awake()
+            if await self.async_get_preview(path):
+                return True
+            reachable = await self._api.async_ensure_awake() if wake else await self._api.async_is_reachable()
+            if not reachable:
+                return False
             if not await self._async_cache_preview(path, image):
                 return False
             await self._async_save()
@@ -158,10 +162,12 @@ class FrameLibrary:
             else:
                 return images
 
-    async def async_refresh(self, *, cache_previews: bool = True) -> int:
+    async def async_refresh(self, *, cache_previews: bool = True, wake: bool = True) -> int:
         """Fetch all gallery pages and save new or changed previews."""
         async with self._lock:
-            await self._api.async_ensure_awake()
+            reachable = await self._api.async_ensure_awake() if wake else await self._api.async_is_reachable()
+            if not reachable:
+                raise HomeAssistantError("The frame is asleep or unreachable.")
             galleries = await self._api.get_galleries(wake=False)
             if galleries is None:
                 raise HomeAssistantError("Could not read the frame's galleries.")
@@ -179,12 +185,15 @@ class FrameLibrary:
                     old = previous.get(name, {})
                     if (
                         old.get("preview") in preview_keys
-                        and image["size"] is not None
-                        and image["time"] is not None
-                        and image["size"] == old.get("size")
-                        and image["time"] == old.get("time")
+                        and all(
+                            image[field] is None or old.get(field) in (None, image[field])
+                            for field in ("size", "time")
+                        )
                     ):
                         image["preview"] = old["preview"]
+                        for field in ("size", "time"):
+                            if image[field] is None:
+                                image[field] = old.get(field)
             missing = await self._async_fill_previews(updated) if cache_previews else 0
             self.galleries = updated
             self.synced = True
@@ -193,8 +202,9 @@ class FrameLibrary:
 
     async def async_cache_missing_previews(self) -> None:
         async with self._lock:
-            await self._async_fill_previews(self.galleries)
-            await self._async_save()
+            if await self._api.async_is_reachable():
+                await self._async_fill_previews(self.galleries)
+                await self._async_save()
 
     async def _async_fill_previews(self, galleries: dict[str, dict[str, dict]]) -> int:
         pending = [
@@ -210,6 +220,8 @@ class FrameLibrary:
                 for path, image in pending[start:start + _PREVIEW_BATCH_SIZE]
             ))
             missing += results.count(False)
+            if not any(results) and start + len(results) < len(pending) and not await self._api.async_is_reachable():
+                return missing + len(pending) - start - len(results)
         return missing
 
     async def async_create_gallery(self, name: str) -> bool:

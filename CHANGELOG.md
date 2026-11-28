@@ -47,6 +47,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Preview uploads and choose how the photo fits the canvas. Keep the original framing for already-edited photos.
 - Drag and zoom to crop photos before uploading. Uploads open the photo preview with a temporary confirmation. The preview shows a spinner while sending and asks before deleting a photo.
 - The panel uses the shadcn/ui Neutral theme and Geist typography in light and dark mode. The Library has compact toolbar controls and rounded photo tiles.
+- Reorder playlist photos in a square grid and set one duration in hours. Select multiple photos to remove from a playlist.
+- Show the frame's battery level in the toolbar. The photo preview shows progress and stays open until deletion finishes.
+- Initial library sync and automatic preview retry use an already reachable frame. Refresh library and Retry preview can wake it.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.

@@ -85,9 +85,11 @@ The official BLOOMIN8 mobile app manages its galleries and playlists in the clou
 
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
 
-Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. Open **Playlists** to manage playback and reorder images. Open **Galleries** to create galleries, upload photos, or delete files. The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
+Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. Open **Playlists** to manage playback and reorder images. Open **Galleries** to create galleries, upload photos, or delete files. The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit, SortableJS, and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
 
-The first time you open a frame in the media browser or the panel, Home Assistant copies its gallery index and playlists. The media browser downloads previews in the background. Both views browse the saved library. Select **Refresh library** in **Library actions** to fetch changes from the frame after editing the library in the BLOOMIN8 app. Later syncs download previews only for new or changed photos.
+The first time you open a frame in the media browser or panel, Home Assistant syncs its library if the frame is reachable. The media browser downloads previews in the background. Both views browse the saved library. **Refresh library** and **Retry preview** can wake the frame. Syncs reuse saved previews and download previews for new, changed, or missing files.
+
+Edit a playlist to drag its photos into order or select several to remove at once. Set **Hours per photo** to use the same duration throughout the playlist. The toolbar shows the selected frame's battery level when Home Assistant has a reading.
 
 In the panel, select **Crop to fill canvas** to drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
 

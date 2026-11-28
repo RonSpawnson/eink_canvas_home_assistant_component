@@ -177,7 +177,7 @@ class EinkCanvasApiClient:
         elif ok and not prev_ok and recover_message:
             _LOGGER.log(recover_level, "%s", recover_message)
 
-    async def _async_http_ping(self, timeout_seconds: int = 3) -> bool:
+    async def async_is_reachable(self, timeout_seconds: int = 3) -> bool:
         """Quickly check if device is reachable without sending an HTTP request.
 
         Why not HTTP?
@@ -236,7 +236,7 @@ class EinkCanvasApiClient:
         if do_ble_wake:
             await self.async_ensure_awake(force_ble=False)
         elif check_reachable and not attempt_http_anyway:
-            if not await self._async_http_ping():
+            if not await self.async_is_reachable():
                 return None
 
         url = f"http://{self._host}{image_path}"
@@ -277,7 +277,7 @@ class EinkCanvasApiClient:
             return False
 
         # Fast path: already online.
-        if await self._async_http_ping():
+        if await self.async_is_reachable():
             return True
 
         now = time.monotonic()
@@ -295,7 +295,7 @@ class EinkCanvasApiClient:
 
         async with self._ble_wake_lock:
             # Another task may have woken it while we waited for the lock.
-            if await self._async_http_ping():
+            if await self.async_is_reachable():
                 return True
 
             now = time.monotonic()
@@ -345,7 +345,7 @@ class EinkCanvasApiClient:
             # Wait for device to come online over Wi-Fi.
             start = time.monotonic()
             while (time.monotonic() - start) < self._http_online_timeout_seconds:
-                if await self._async_http_ping():
+                if await self.async_is_reachable():
                     _LOGGER.debug(
                         "%s HTTP online (host=%s, mac=%s, http_wait_dt=%.2fs, max_wait=%ss)",
                         log_prefix,
@@ -387,7 +387,7 @@ class EinkCanvasApiClient:
                 await self.async_ensure_awake(force_ble=False)
             elif not attempt_http_anyway:
                 # Polling/battery-friendly path: never wake. Only query if already online.
-                if not await self._async_http_ping():
+                if not await self.async_is_reachable():
                     _LOGGER.debug(
                         "Skipping %s because device is offline/asleep and wake=False (host=%s)",
                         key,
@@ -479,7 +479,7 @@ class EinkCanvasApiClient:
                 # Use a slightly longer ping when the caller provided a custom
                 # timeout: the device may need a couple seconds to bring Wi‑Fi back up.
                 ping_timeout = min(int(request_timeout), 5)
-                if not await self._async_http_ping(timeout_seconds=ping_timeout):
+                if not await self.async_is_reachable(timeout_seconds=ping_timeout):
                     _LOGGER.debug(
                         "Skipping %s because device is offline/asleep and wake=False (host=%s)",
                         key,
@@ -673,7 +673,7 @@ class EinkCanvasApiClient:
             _LOGGER.debug("Clear screen error details", exc_info=err)
 
             # If the device is reachable right after, assume it likely processed it.
-            if await self._async_http_ping():
+            if await self.async_is_reachable():
                 return True
             return False
         except Exception as err:

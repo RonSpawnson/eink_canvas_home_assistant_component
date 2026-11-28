@@ -40,19 +40,24 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.assertNotIn("config_panel_domain", show.call_args.kwargs)
 
     def test_frames_reports_library_sync_state(self):
+        registry = self.enterContext(patch.object(panel.er, "async_get")).return_value
+        registry.async_get_entity_id.return_value = "sensor.living_room_battery"
+        self.coordinator.data["battery"] = 64
         self.hass.config_entries.async_entries.return_value = [
             Mock(entry_id="one", title="Living Room", state=panel.ConfigEntryState.LOADED, options={}),
         ]
         self.library.galleries = {}
-        for synced in (False, True):
-            with self.subTest(synced=synced):
-                self.library.synced = synced
+        for galleries_synced, playlists_cached in ((False, True), (True, False), (True, True)):
+            with self.subTest(galleries_synced=galleries_synced, playlists_cached=playlists_cached):
+                self.library.synced = galleries_synced
+                self.coordinator.playlists_cached = playlists_cached
                 unwrap(panel._ws_frames)(self.hass, self.connection, {"id": 1})
                 self.assertEqual(
                     self.connection.send_result.call_args.args,
                     (1, [{
                         "id": "one", "name": "Living Room", "entity_id": None,
-                        "library_synced": synced,
+                        "battery_entity_id": "sensor.living_room_battery", "battery": 64,
+                        "library_synced": galleries_synced and playlists_cached,
                         "screen": {
                             "width": 480, "height": 800,
                             "orientation": panel.DEFAULT_ORIENTATION,
@@ -62,6 +67,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                     }]),
                 )
         self.api.get_galleries.assert_not_called()
+        registry.async_get_entity_id.assert_called_with("sensor", panel.DOMAIN, "eink_display_frame_battery")
 
     async def test_gallery_browses_complete_cache_without_a_frame_request(self):
         self.library.galleries = {"travel": {"photo.jpg": {}, "older.jpg": {}}}
@@ -123,7 +129,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
             await unwrap(panel._ws_preview)(
                 self.hass, self.connection, {"id": 1, "entry_id": "one", "path": path},
             )
-        self.library.async_refresh_preview.assert_awaited_once_with(path)
+        self.library.async_refresh_preview.assert_awaited_once_with(path, wake=True)
         self.connection.send_result.assert_called_once_with(
             1, {"name": "photo.jpg", "path": path, "thumbnail": "/api/repaired-preview"},
         )

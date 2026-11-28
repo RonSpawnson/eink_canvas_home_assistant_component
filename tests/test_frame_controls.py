@@ -159,7 +159,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         client._last_ble_wake_attempt = monotonic()
         ping = AsyncMock(side_effect=[False, False, True])
         with (
-            patch.object(client, "_async_http_ping", ping),
+            patch.object(client, "async_is_reachable", ping),
             patch.object(api_client, "async_ble_wake", new_callable=AsyncMock, return_value=BleWakeResult(True, True)) as wake,
         ):
             self.assertTrue(await client.async_ensure_awake(force_ble=True))
@@ -290,7 +290,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertEqual([item.media_content_id for item in gallery.children], [photo])
         self.assertIsNone(gallery.children[0].thumbnail)
         await asyncio.gather(*tasks)
-        library.async_refresh.assert_awaited_once_with(cache_previews=False)
+        library.async_refresh.assert_awaited_once_with(cache_previews=False, wake=False)
         library.async_cache_missing_previews.assert_awaited_once_with()
         coordinator.async_refresh_playlists.assert_awaited_once_with()
 
