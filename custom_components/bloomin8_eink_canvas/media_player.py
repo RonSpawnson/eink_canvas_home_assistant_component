@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import time
+from contextlib import suppress
 from io import BytesIO
 from typing import Any
 
@@ -48,6 +49,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_CAMERA_MEDIA_PREFIX = "media-source://camera/"
 
 # Media-player cards (and other clients) may refresh images frequently. If they load
 # the image directly from the device, each HTTP request can reset the device's idle
@@ -78,13 +80,15 @@ def _playlist_media(name: str, children: list[BrowseMedia] | None = None) -> Bro
     )
 
 
-def _media_source_images_only_filter(item: BrowseMedia) -> bool:
-    """Filter for media_source browsing: keep only images.
+def _media_source_image_filter(item: BrowseMedia) -> bool:
+    """Keep images and cameras that can be played as stills.
 
     Home Assistant's media_source.async_browse_media expects content_filter to be a
     callable. It will always keep expandable items (directories/apps) regardless of
     the filter.
     """
+    if (item.media_content_id or "").startswith(_CAMERA_MEDIA_PREFIX):
+        return True
     media_type = getattr(item, "media_content_type", None)
     if media_type == MediaType.IMAGE:
         return True
@@ -381,8 +385,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             await runtime_data.coordinator.async_request_refresh()
             return
 
-        # HA may pass MediaType.IMAGE ("image") without a trailing slash.
-        if not (media_type.startswith("image/") or media_type == "image"):
+        if not (
+            media_type == MediaType.IMAGE
+            or media_type.startswith("image/")
+            or media_id.startswith(_CAMERA_MEDIA_PREFIX)
+        ):
             raise HomeAssistantError(f"Only images and playlists are supported, got: {media_type}")
 
         try:
@@ -429,12 +436,9 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
             _LOGGER.debug(f"Successfully uploaded image: {uploaded_path}")
 
-            # Show the uploaded image - use play_type=0 (single image mode)
-            success = await api_client.show_image_by_name(filename, gallery, play_type=0)
-            if success:
-                _LOGGER.debug(f"Successfully displayed uploaded image: {filename}")
-            else:
-                _LOGGER.error(f"Failed to show uploaded image: {filename}")
+            if not await api_client.show_image(uploaded_path):
+                raise HomeAssistantError("The frame accepted the upload but could not display the image")
+            _LOGGER.debug("Successfully displayed uploaded image: %s", uploaded_path)
 
             # Refresh device info
             await runtime_data.coordinator.async_refresh_frame()
@@ -449,7 +453,28 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     async def _load_image_data(self, media_id: str) -> bytes | None:
         """Load image data from file or URL."""
         if media_source.is_media_source_id(media_id):
-            snapshot = await media_source.async_get_media_image(self.hass, media_id)
+            try:
+                snapshot = await media_source.async_get_media_image(self.hass, media_id)
+            except HomeAssistantError as err:
+                if (
+                    not media_id.startswith(_CAMERA_MEDIA_PREFIX)
+                    or err.translation_domain != "camera"
+                    or err.translation_key != "image_unavailable"
+                ):
+                    raise
+                from homeassistant.components.camera.helper import (  # noqa: PLC0415
+                    async_get_stream_image,
+                    get_camera_from_entity_id,
+                )
+
+                camera = get_camera_from_entity_id(self.hass, media_id.removeprefix(_CAMERA_MEDIA_PREFIX))
+                # Some cameras already use the stream for the snapshot request.
+                if not camera.use_stream_for_stills:
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(10):
+                            if frame := await async_get_stream_image(camera):
+                                return frame
+                raise
             if snapshot is not None:
                 return snapshot.content
             item = await media_source.async_resolve_media(self.hass, media_id, self.entity_id)
@@ -727,7 +752,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 return await media_source.async_browse_media(
                     self.hass,
                     media_content_id,
-                    content_filter=_media_source_images_only_filter,
+                    content_filter=_media_source_image_filter,
                 )
         except Exception as err:
             # This often happens when Home Assistant has no media directory configured.

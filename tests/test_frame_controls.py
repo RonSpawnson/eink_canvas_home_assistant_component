@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from PIL import Image
 import voluptuous as vol
 
+from homeassistant.components.camera import helper as camera_helper
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components import bloomin8_eink_canvas as integration
@@ -105,7 +106,8 @@ class FrameControlTests(IsolatedAsyncioTestCase):
 
     async def test_play_image_entity_uses_a_snapshot(self):
         entry = Mock()
-        entry.runtime_data.api_client = AsyncMock()
+        api = entry.runtime_data.api_client = AsyncMock()
+        api.upload_image.return_value = "/gallerys/default/resolved.jpg"
         entry.runtime_data.coordinator = AsyncMock()
         player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
         player._screen_width, player._screen_height = 1200, 1600
@@ -120,7 +122,29 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         snapshot.assert_awaited_once_with(player.hass, media_id)
         resolve.assert_not_awaited()
         process.assert_awaited_once_with(b"snapshot")
-        entry.runtime_data.api_client.show_image_by_name.assert_awaited_once()
+        api.show_image.assert_awaited_once_with("/gallerys/default/resolved.jpg")
+
+    async def test_play_camera_uses_stream_when_snapshot_is_unavailable(self):
+        entry = Mock()
+        api = entry.runtime_data.api_client = AsyncMock()
+        api.upload_image.return_value = "/gallerys/default/camera.jpg"
+        entry.runtime_data.coordinator = AsyncMock()
+        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
+        player._screen_width, player._screen_height = 1200, 1600
+        media_id = "media-source://camera/camera.front_door"
+        camera = Mock(use_stream_for_stills=False)
+        error = HomeAssistantError(translation_domain="camera", translation_key="image_unavailable")
+        with (
+            patch.object(integration.media_source, "async_get_media_image", side_effect=error),
+            patch.object(camera_helper, "get_camera_from_entity_id", return_value=camera) as get_camera,
+            patch.object(camera_helper, "async_get_stream_image", return_value=b"keyframe") as stream,
+            patch.object(player, "_process_image", return_value=b"jpeg") as process,
+        ):
+            await player.async_play_media("application/vnd.apple.mpegurl", media_id)
+        get_camera.assert_called_once_with(player.hass, "camera.front_door")
+        stream.assert_awaited_once_with(camera)
+        process.assert_awaited_once_with(b"keyframe")
+        api.show_image.assert_awaited_once_with("/gallerys/default/camera.jpg")
 
     async def test_browse_and_play_frame_playlist(self):
         entry = Mock()
