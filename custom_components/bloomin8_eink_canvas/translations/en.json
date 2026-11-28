@@ -33,6 +33,7 @@
                 "data": {
                     "name": "Device name",
                     "ssid": "Network name",
+                    "manual_ssid": "Manual network name",
                     "password": "Network password"
                 }
             },

@@ -8,7 +8,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import bluetooth
-from homeassistant import config_entries
+from homeassistant import config_entries, data_entry_flow
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
@@ -41,6 +41,7 @@ from .const import (
     BLE_SERVICE_UUIDS,
 )
 
+MANUAL_NETWORK = "__bloomin8_enter_wifi_network_manually__"  # Longer than a 32-byte SSID.
 CONF_DISCOVERED_DEVICE = "discovered_device"
 DISCOVERY_TIMEOUT = 10
 HTTP_READY_TIMEOUT = 10
@@ -110,6 +111,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 8
 
     def __init__(self) -> None:
+        self._wifi_networks: list[str] | None = None
         self._joined_host: str | None = None
         self._reported_ssid: str | None = None
         self._connected_address: str | None = None
@@ -227,11 +229,20 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_wifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         assert self._ble_address is not None
         errors = {}
-        suggested = {"ssid": self._reported_ssid} if self._reported_ssid else {}
+        if self._wifi_networks is None:
+            result = await async_ble_wake(self.hass, self._ble_address, scan_wifi=True)
+            strongest_first = sorted(result.networks or [], key=lambda item: item[1], reverse=True)
+            self._wifi_networks = list(dict.fromkeys(name for name, _ in strongest_first if name))
+        conditional = getattr(data_entry_flow, "Required", None)
+        suggested = {}
+        if self._reported_ssid:
+            suggested["ssid"] = self._reported_ssid
+            if conditional and self._wifi_networks and self._reported_ssid not in self._wifi_networks:
+                suggested.update(ssid=MANUAL_NETWORK, manual_ssid=self._reported_ssid)
         if user_input is not None:
-            ssid = user_input["ssid"]
+            suggested = {key: value for key, value in user_input.items() if key != "password"}
+            ssid = user_input["manual_ssid"] if user_input["ssid"] == MANUAL_NETWORK else user_input["ssid"]
             name = user_input.get(CONF_NAME, "").strip()
-            suggested = {CONF_NAME: name, "ssid": ssid}
             frame = await _read_frame(self.hass, self._joined_host) if self._joined_host else None
             if not frame or frame.bt_mac_norm != self._ble_address or frame.ssid != ssid:
                 result = await async_ble_wake(
@@ -249,13 +260,22 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     frame.name = name
                     return await self._finish(frame)
                 errors["base"] = "name_update_failed"
-        schema = vol.Schema({
-            vol.Optional(CONF_NAME): str,
-            vol.Required("ssid"): str,
-            vol.Optional("password"): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
-            ),
-        })
+        fields = {vol.Optional(CONF_NAME): str}
+        if self._wifi_networks:
+            options = [selector.SelectOptionDict(value=name, label=name) for name in self._wifi_networks]
+            if conditional:
+                options.append(selector.SelectOptionDict(value=MANUAL_NETWORK, label="Enter manually"))
+            fields[vol.Required("ssid")] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=options, mode=selector.SelectSelectorMode.DROPDOWN, custom_value=not conditional,
+            ))
+            if conditional:
+                fields[conditional("manual_ssid", visible={"field": "ssid", "value": MANUAL_NETWORK})] = str
+        else:
+            fields[vol.Required("ssid")] = str
+        fields[vol.Optional("password")] = selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        )
+        schema = vol.Schema(fields)
         return self.async_show_form(
             step_id="wifi", errors=errors,
             data_schema=self.add_suggested_values_to_schema(

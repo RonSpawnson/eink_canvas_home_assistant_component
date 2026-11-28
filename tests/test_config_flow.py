@@ -37,6 +37,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.wake = self.enterContext(patch.object(flow, "async_ble_wake"))
 
         self.wake.return_value.ip_address = HOST
+        self.wake.return_value.networks = []
 
     def test_proxy_service_data_discovery(self):
         manifest = json.loads(Path(integration.__file__).with_name("manifest.json").read_text())
@@ -352,7 +353,9 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
 
         client.write_gatt_char = AsyncMock(side_effect=write)
 
-        async def wake(hass, address, *, read_ip, on_connected, on_ssid):
+        async def wake(hass, address, *, read_ip=False, on_connected=None, on_ssid=None, scan_wifi=False):
+            if scan_wifi:
+                return SimpleNamespace(networks=[])
             on_connected(address)
             info = await FrameBluetoothClient(client).get_info(wait_for_ip=True, on_ssid=on_ssid)
             return SimpleNamespace(ip_address=info.get("sip"))
@@ -363,6 +366,22 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["step_id"], "wifi")
         client.write_gatt_char.assert_awaited_once()
         self.read.assert_not_awaited()
+
+    async def test_wifi_picker_retains_manual_name_on_retry(self):
+        self.flow._ble_address = MAC
+        self.wake.return_value.networks = [("Guest", -80), ("Home", -40), ("Guest", -60)]
+        self.wake.return_value.ip_address = None
+        form = await self.flow.async_step_wifi()
+        schema = form["data_schema"].schema
+        options = schema["ssid"].config["options"]
+        self.assertEqual([item["value"] for item in options], ["Home", "Guest", flow.MANUAL_NETWORK])
+        marker = next(key for key in schema if key == "manual_ssid")
+        self.assertEqual(marker.visible, {"field": "ssid", "value": flow.MANUAL_NETWORK})
+        retry = await self.flow.async_step_wifi({"ssid": flow.MANUAL_NETWORK, "manual_ssid": "Hidden"})
+        self.wake.assert_awaited_with(self.flow.hass, MAC, wifi=("Hidden", ""), on_connected=self.flow._record_connection)
+        marker = next(key for key in retry["data_schema"].schema if key == "manual_ssid")
+        self.assertEqual(marker.description["suggested_value"], "Hidden")
+        self.assertEqual(self.wake.await_count, 2)
 
     async def test_scan_wifi_collects_unique_pages(self):
         from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
@@ -385,6 +404,21 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(
             await FrameBluetoothClient(client).scan_wifi(), [("Home", -60), ("Guest", -60)]
         )
+        client.stop_notify.assert_awaited_once()
+
+    async def test_wifi_scan_keeps_partial_results(self):
+        from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
+
+        client = Mock(start_notify=AsyncMock(), stop_notify=AsyncMock())
+
+        async def write(*args, **kwargs):
+            receive = client.start_notify.await_args.args[1]
+            receive(b'{"msg":"scanWiFi","index":1,"total":2,"list":[{"s":"Home","r":-60}]}\r\n')
+
+        client.write_gatt_char = write
+        timeout = asyncio.timeout
+        with patch.object(asyncio, "timeout", side_effect=lambda _: timeout(0.01)):
+            self.assertEqual(await FrameBluetoothClient(client).scan_wifi(), [("Home", -60)])
         client.stop_notify.assert_awaited_once()
 
     async def test_cached_setup_finishes_before_network_refresh(self):

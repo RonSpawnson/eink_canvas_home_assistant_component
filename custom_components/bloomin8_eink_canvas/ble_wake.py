@@ -21,11 +21,13 @@ class BleWakeResult:
     ok: bool
     error: str | None = None
     ip_address: str | None = None
+    networks: list[tuple[str, int]] | None = None
 
 
 async def async_ble_wake(
     hass: HomeAssistant, mac_address: str, *, read_ip: bool = False,
     on_ssid: Callable[[str], None] | None = None,
+    scan_wifi: bool = False,
     wifi: tuple[str, str] | None = None,
     on_connected: Callable[[str], None] | None = None,
 ) -> BleWakeResult:
@@ -50,6 +52,8 @@ async def async_ble_wake(
                 on_connected(mac_address)
             frame = FrameBluetoothClient(client)
             await frame.wake()
+            if scan_wifi:
+                return BleWakeResult(True, True, networks=await frame.scan_wifi())
             if wifi is not None:
                 # Allow the Wi-Fi processor to start before sending the join command.
                 await asyncio.sleep(5)

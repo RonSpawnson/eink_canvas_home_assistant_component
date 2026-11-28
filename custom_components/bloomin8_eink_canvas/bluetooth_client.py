@@ -119,13 +119,18 @@ class FrameBluetoothClient:
     async def scan_wifi(self) -> list[tuple[str, int]]:
         """Request the firmware Wi-Fi list. Some connected frames return no scan reply."""
         networks = {}
-        async with asyncio.timeout(20), self._replies("scanWiFi") as replies:
+        async with self._replies("scanWiFi") as replies:
             await self._send("scanWiFi")
-            while True:
-                page = await replies.get()
-                total = page["total"]
-                if total == 0:
-                    return []
-                networks[page["index"]] = [(item["s"], item["r"]) for item in page["list"]]
-                if len(networks) == total:
-                    return [network for index in sorted(networks) for network in networks[index]]
+            try:
+                async with asyncio.timeout(10):
+                    while True:
+                        page = await replies.get()
+                        if page["total"] == 0:
+                            break
+                        networks[page["index"]] = [(item["s"], item["r"]) for item in page["list"]]
+                        if len(networks) == page["total"]:
+                            break
+            except TimeoutError:
+                # The frame can skip pages even when it reports a total.
+                pass
+        return [network for index in sorted(networks) for network in networks[index]]
