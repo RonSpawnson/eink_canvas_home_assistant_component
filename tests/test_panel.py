@@ -40,7 +40,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
 
     def test_frames_reports_library_sync_state(self):
         self.hass.config_entries.async_entries.return_value = [
-            Mock(entry_id="one", title="Living Room", state=panel.ConfigEntryState.LOADED),
+            Mock(entry_id="one", title="Living Room", state=panel.ConfigEntryState.LOADED, options={}),
         ]
         self.library.galleries = {}
         for synced in (False, True):
@@ -52,6 +52,12 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                     (1, [{
                         "id": "one", "name": "Living Room", "entity_id": None,
                         "library_synced": synced,
+                        "screen": {
+                            "width": 480, "height": 800,
+                            "orientation": panel.DEFAULT_ORIENTATION,
+                            "fill_mode": panel.DEFAULT_FILL_MODE,
+                            "contain_color": panel.DEFAULT_CONTAIN_COLOR,
+                        },
                     }]),
                 )
         self.api.get_galleries.assert_not_called()
@@ -110,22 +116,27 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         other_api.put_playlist.assert_not_called()
 
     async def test_upload_uses_existing_frame_image_processing(self):
-        entry = Mock(entry_id="one", options={})
+        entry = Mock(entry_id="one", options={panel.CONF_CONTAIN_COLOR: "#000000"})
         self.hass.config_entries.async_get_entry.return_value = entry
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
         self.library.async_upload_image = AsyncMock(return_value="/gallerys/travel/test.jpg")
-        image = BytesIO()
-        Image.new("RGB", (32, 48)).save(image, "PNG")
-        image.seek(0)
-        request = Mock(
-            app={panel.KEY_HASS: self.hass},
-            post=AsyncMock(return_value={"gallery": "travel", "image": FileField(
-                "image", "test.png", image, "image/png", {},
-            )}),
-        )
-        path = await unwrap(panel.PanelImageUploadView.post)(panel.PanelImageUploadView(), request, "one")
-        self.assertEqual(path.status, 200)
-        upload = self.library.async_upload_image.await_args
-        self.assertEqual(upload.args[1:], ("test.jpg", "travel"))
-        with Image.open(BytesIO(upload.args[0])) as jpeg:
-            self.assertEqual(jpeg.size, (480, 800))
+        for framing, size, edge in (
+            (None, (480, 800), 0),
+            ("cover", (480, 800), 255),
+            ("original", (48, 32), 255),
+        ):
+            with self.subTest(framing=framing):
+                image = BytesIO()
+                Image.new("RGB", (48, 32), "white").save(image, "PNG")
+                image.seek(0)
+                form = {"gallery": "travel", "image": FileField("image", "test.png", image, "image/png", {})}
+                if framing is not None:
+                    form["framing"] = framing
+                request = Mock(app={panel.KEY_HASS: self.hass}, post=AsyncMock(return_value=form))
+                path = await unwrap(panel.PanelImageUploadView.post)(panel.PanelImageUploadView(), request, "one")
+                self.assertEqual(path.status, 200)
+                upload = self.library.async_upload_image.await_args
+                self.assertEqual(upload.args[1:], ("test.jpg", "travel"))
+                with Image.open(BytesIO(upload.args[0])) as jpeg:
+                    self.assertEqual(jpeg.size, size)
+                    self.assertEqual(jpeg.getpixel((0, 0)), (edge, edge, edge))

@@ -13,7 +13,7 @@ import voluptuous as vol
 from datetime import datetime
 from typing import Any, Callable, TypeAlias
 
-from PIL import Image
+from PIL import Image, ImageOps
 import async_timeout
 
 from homeassistant.components import media_source
@@ -580,10 +580,13 @@ async def _to_jpeg_bytes(
     process: bool,
     screen_width: int,
     screen_height: int,
+    fill_mode: str | None = None,
+    apply_exif_orientation: bool = False,
 ) -> bytes:
     """Convert incoming bytes to JPEG (optionally resize/crop)."""
     orientation = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
-    fill_mode = entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
+    if fill_mode is None:
+        fill_mode = entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
     contain_color = entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
 
     def _work() -> bytes:
@@ -596,6 +599,8 @@ async def _to_jpeg_bytes(
                 f"Input is not a supported image (len={len(raw)}, head_hex={head_hex}). "
                 "Provide base64 of an actual PNG/JPEG/WebP/etc., or use upload_dithered_image_data for raw data."
             ) from err
+        if apply_exif_orientation:
+            image = ImageOps.exif_transpose(image)
         image = _convert_to_rgb(image)
         if process:
             image = _process_with_orientation(

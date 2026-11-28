@@ -71,7 +71,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.section-header, .actions, .image-actions {
+.section-header, .actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -95,6 +95,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
 .breadcrumbs li { display: inline-flex; gap: 4px; align-items: center; overflow-wrap: anywhere; }
 .breadcrumbs li + li::before { content: "/"; color: var(--muted); }
 .breadcrumbs button { border: 0; color: var(--accent); background: transparent; padding: 2px 4px; }
+.breadcrumbs .breadcrumb-overflow { display: none; }
 .section-header { justify-content: space-between; margin-bottom: 12px; }
 .message, .loading { margin-bottom: 12px; color: var(--muted); }
 .message.error { color: var(--danger); }
@@ -177,7 +178,59 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
 .selectable { position: relative; cursor: pointer; }
 .selectable input { position: absolute; inset: 6px 6px auto auto; min-height: auto; width: 22px; height: 22px; accent-color: var(--danger); }
 .thumbnail img, .item-preview img { width: 100%; height: 100%; object-fit: contain; }
-.image-actions { padding: 4px 6px; }
+.photo-choice input {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  inset: 9px auto auto 9px;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  cursor: inherit;
+  background: #fff;
+  border: 1px solid #626a61;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0005;
+}
+.photo-choice input:checked { background: var(--accent); border-color: var(--accent); }
+.photo-choice input:checked::before {
+  content: "";
+  width: 6px;
+  height: 10px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+@media (forced-colors: active) {
+  .photo-choice input { appearance: auto; }
+  .photo-choice input:checked::before { content: none; }
+}
+.photo-preview-trigger { width: 100%; padding: 0; border: 0; border-radius: 0; }
+.photo-preview-trigger:focus-visible { outline-offset: -3px; }
+.photo-dialog {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 16px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.photo-dialog::backdrop { background: #0008; }
+.photo-preview img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: 8px; }
+.photo-preview wa-button { display: block; width: max-content; margin: 12px auto 0; }
+.upload-framing { display: block; margin: 12px 0; }
+.upload-framing select { display: block; width: 100%; margin-top: 4px; }
+.upload-canvas {
+  width: min(100%, calc(48dvh * var(--canvas-ratio)));
+  aspect-ratio: var(--canvas-ratio);
+  margin-inline: auto;
+  background: var(--canvas-color);
+}
+.upload-canvas img { display: block; width: 100%; height: 100%; object-fit: var(--image-fit); }
+.upload-original img { display: block; max-width: 100%; max-height: 48dvh; margin-inline: auto; }
+.upload-preview .actions { justify-content: flex-end; margin-top: 12px; }
 
 fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 .editor { margin-top: 10px; }
@@ -205,6 +258,25 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 @media (max-width: 680px) {
   .page-header { padding-inline: 12px; gap: 10px; }
   .breadcrumb-toolbar { padding-inline: 12px; }
+  .breadcrumbs ol { flex-wrap: nowrap; }
+  .breadcrumbs li { min-width: 0; }
+  .breadcrumbs li > :is(button, span) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .breadcrumbs .breadcrumb-ancestor { display: none; }
+  .breadcrumbs .breadcrumb-overflow { display: inline-flex; flex-shrink: 0; }
+  .breadcrumbs li + .breadcrumb-overflow::before { content: none; }
+  .breadcrumb-overflow .overflow-items {
+    inset-inline: 0 auto;
+    flex-direction: column;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    max-height: 50dvh;
+    overflow: auto;
+  }
+  .breadcrumb-overflow button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
   main { padding: 12px 12px 76px; }
   section { padding: 12px; }
   .tabs {

@@ -16,8 +16,17 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.hass_dict import HassKey
 
-from . import RuntimeData, _get_screen_resolution, _sanitize_filename, _to_jpeg_bytes
-from .const import DOMAIN
+from . import RuntimeData, _sanitize_filename, _snap_to_supported_sizes, _to_jpeg_bytes
+from .const import (
+    CONF_CONTAIN_COLOR,
+    CONF_FILL_MODE,
+    CONF_ORIENTATION,
+    DEFAULT_CONTAIN_COLOR,
+    DEFAULT_FILL_MODE,
+    DEFAULT_ORIENTATION,
+    DOMAIN,
+    FILL_MODE_COVER,
+)
 from .library import PREVIEW_MEDIA_TYPE, FrameLibrary, is_path_segment
 
 _PANEL_PATH = "bloomin8"
@@ -109,6 +118,11 @@ def _library(runtime: RuntimeData) -> FrameLibrary:
     return runtime.library
 
 
+def _frame_resolution(runtime: RuntimeData) -> tuple[int, int]:
+    device = runtime.coordinator.data or {}
+    return _snap_to_supported_sizes(device.get("width") or 1200, device.get("height") or 1600)
+
+
 def _image(path: str, player: MediaPlayerEntity | None, library: FrameLibrary) -> dict:
     preview = library.image(path).get("preview")
     return {
@@ -140,11 +154,20 @@ def _ws_frames(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.state is ConfigEntryState.LOADED:
             player = _media_player(hass, entry.entry_id)
+            runtime = _frame(hass, entry.entry_id)
+            width, height = _frame_resolution(runtime)
             frames.append({
                 "id": entry.entry_id,
                 "name": entry.title,
                 "entity_id": player.entity_id if player is not None else None,
-                "library_synced": _library(_frame(hass, entry.entry_id)).synced,
+                "library_synced": _library(runtime).synced,
+                "screen": {
+                    "width": width,
+                    "height": height,
+                    "orientation": entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION),
+                    "fill_mode": entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE),
+                    "contain_color": entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR),
+                },
             })
     connection.send_result(msg["id"], frames)
 
@@ -319,11 +342,21 @@ class PanelImageUploadView(HomeAssistantView):
         except vol.Invalid as err:
             raise web.HTTPBadRequest(text="Choose a gallery.") from err
 
+        framing = form.get("framing", "default")
+        if framing not in ("default", "original", FILL_MODE_COVER):
+            raise web.HTTPBadRequest(text="Choose a framing option.")
         raw = await hass.async_add_executor_job(image.file.read)
-        width, height = await _get_screen_resolution(hass, entry)
+        width, height = _frame_resolution(runtime)
         try:
             jpeg = await _to_jpeg_bytes(
-                hass, entry, raw, process=True, screen_width=width, screen_height=height
+                hass,
+                entry,
+                raw,
+                process=framing != "original",
+                screen_width=width,
+                screen_height=height,
+                fill_mode=FILL_MODE_COVER if framing == FILL_MODE_COVER else None,
+                apply_exif_orientation=True,
             )
         except (OSError, ValueError) as err:
             raise web.HTTPBadRequest(text="Could not read this image file.") from err
