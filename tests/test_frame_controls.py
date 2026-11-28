@@ -67,6 +67,43 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         process.assert_awaited_once_with(b"snapshot")
         entry.runtime_data.api_client.show_image_by_name.assert_awaited_once()
 
+    async def test_browse_and_play_frame_playlist(self):
+        entry = Mock()
+        api = entry.runtime_data.api_client = AsyncMock()
+        coordinator = entry.runtime_data.coordinator = AsyncMock()
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")
+        api.get_galleries.return_value = [{"name": "default"}]
+        coordinator.async_list_playlists.return_value = [{"name": "Family Photos"}]
+        paths = ["/gallerys/travel/cover.jpg", "/gallerys/default/photo.jpg"]
+        coordinator.async_get_playlist.return_value = {"list": [{"name": path} for path in paths]}
+
+        root = await player.async_browse_media()
+        folder = next(item for item in root.children if item.title == "Playlists")
+        coordinator.async_list_playlists.assert_not_awaited()
+        playlists = await player.async_browse_media(folder.media_content_type, folder.media_content_id)
+        (item,) = playlists.children
+        self.assertTrue(item.can_play)
+        self.assertTrue(item.can_expand)
+        self.assertEqual(item.media_content_type, "playlist")
+        self.assertEqual(item.media_content_id, "playlist:Family Photos")
+        coordinator.async_list_playlists.assert_awaited_once_with(use_cache=True)
+
+        with patch.object(player, "get_browse_image_url", return_value="/thumbnail"):
+            playlist = await player.async_browse_media(item.media_content_type, item.media_content_id)
+        self.assertEqual([child.media_content_id for child in playlist.children], paths)
+        self.assertTrue(all(child.can_play and child.thumbnail for child in playlist.children))
+        coordinator.async_get_playlist.assert_awaited_once_with("Family Photos", use_cache=True)
+
+        await player.async_play_media(item.media_content_type, item.media_content_id)
+        api.show_playlist.assert_awaited_once_with("Family Photos")
+        coordinator.async_request_refresh.assert_awaited_once()
+
+        player._screen_width, player._screen_height = 1200, 1600
+        image = playlist.children[0]
+        await player.async_play_media(image.media_content_type, image.media_content_id)
+        api.show_image.assert_awaited_once_with(paths[0])
+        api.get_image_bytes.assert_not_awaited()
+
     def test_large_panel_upload_resolution(self):
         for dimensions in ((2160, 3060), (3060, 2160)):
             self.assertEqual(integration._snap_to_supported_sizes(*dimensions), (2160, 3060))

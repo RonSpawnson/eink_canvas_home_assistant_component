@@ -18,7 +18,9 @@ known device state is immediately available (even if the device is asleep).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -37,6 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 2
 STORAGE_KEY_PREFIX = f"{DOMAIN}.coordinator_cache"
+_PLAYLIST_CACHE_TTL = 24 * 60 * 60
 
 
 class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
@@ -67,6 +70,10 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             f"{STORAGE_KEY_PREFIX}.{entry.entry_id}",
         )
         self._last_successful_update: datetime | None = None
+        self._playlists: dict[str, dict[str, Any]] | None = None
+        self._playlist_details: dict[str, dict[str, Any]] = {}
+        self._playlists_updated_at = 0.0
+        self._playlist_lock = asyncio.Lock()
 
         self.last_contact_success = False
         self._next_wake = 0
@@ -110,6 +117,10 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
         if cached is not None:
             self.logger.debug("Restored cached device info from disk")
             self._schedule_wake(cached.pop("_next_pull_wake", 0))
+            playlist_cache = cached.pop("_playlist_cache", {})
+            self._playlists = playlist_cache.get("summaries")
+            self._playlist_details = playlist_cache.get("details", {})
+            self._playlists_updated_at = playlist_cache.get("updated_at", 0.0)
             # Extract and restore the timestamp if present.
             if "_last_update_iso" in cached:
                 try:
@@ -124,11 +135,79 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             super().async_set_updated_data(cached)
 
     def _cache_contents(self) -> dict:
-        return {
+        cached = {
             **(self.data or {}),
-            "_last_update_iso": self._last_successful_update.isoformat(),
             "_next_pull_wake": self._next_wake,
+            "_playlist_cache": {
+                "summaries": self._playlists,
+                "details": self._playlist_details,
+                "updated_at": self._playlists_updated_at,
+            },
         }
+        if self._last_successful_update is not None:
+            cached["_last_update_iso"] = self._last_successful_update.isoformat()
+        return cached
+
+    async def async_list_playlists(
+        self, *, use_cache: bool = False, wake: bool = True
+    ) -> list[dict[str, Any]] | None:
+        async with self._playlist_lock:
+            if use_cache and self._playlists is not None:
+                return list(self._playlists.values())
+            playlists = await self._api.get_playlists(wake=wake)
+            if playlists is None:
+                return None
+            previous = self._playlists
+            self._playlists = {playlist["name"]: playlist for playlist in playlists}
+            # Keep image order for playlists whose modification time did not change.
+            self._playlist_details = {
+                name: detail
+                for name, detail in self._playlist_details.items()
+                if name in self._playlists
+                and (
+                    previous is None
+                    or (
+                        self._playlists[name].get("time") is not None
+                        and self._playlists[name] == previous.get(name)
+                    )
+                )
+            }
+            self._playlists_updated_at = time.time()
+            self._store.async_delay_save(self._cache_contents, 1)
+            return playlists
+
+    async def async_get_playlist(
+        self, name: str, *, use_cache: bool = False
+    ) -> dict[str, Any] | None:
+        async with self._playlist_lock:
+            if use_cache and name in self._playlist_details:
+                return self._playlist_details[name]
+            playlist = await self._api.get_playlist(name)
+            if playlist is not None:
+                self._playlist_details[name] = playlist
+                self._store.async_delay_save(self._cache_contents, 1)
+            return playlist
+
+    async def async_put_playlist(self, playlist: dict[str, Any]) -> bool:
+        async with self._playlist_lock:
+            if not await self._api.put_playlist(playlist):
+                return False
+            name = playlist["name"]
+            if self._playlists is not None:
+                self._playlists[name] = {"name": name}
+            self._playlist_details[name] = playlist
+            self._store.async_delay_save(self._cache_contents, 1)
+            return True
+
+    async def async_delete_playlist(self, name: str) -> bool:
+        async with self._playlist_lock:
+            if not await self._api.delete_playlist(name):
+                return False
+            if self._playlists is not None:
+                self._playlists.pop(name, None)
+            self._playlist_details.pop(name, None)
+            self._store.async_delay_save(self._cache_contents, 1)
+            return True
 
     def async_set_updated_data(self, data: dict[str, Any]) -> None:
         self.last_contact_success = True
@@ -144,6 +223,11 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             when = await self._api.get_next_pull_wake()
             if when is not None:
                 self._schedule_wake(when)
+            if (
+                time.time() - self._playlists_updated_at >= _PLAYLIST_CACHE_TTL
+                and not self._playlist_lock.locked()
+            ):
+                await self.async_list_playlists(wake=False)
         return data
 
     async def async_refresh_frame(self) -> dict[str, Any] | None:

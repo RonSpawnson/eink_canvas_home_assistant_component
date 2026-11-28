@@ -75,6 +75,12 @@ The fork also includes the light and dark integration icons contributed by Frenc
 
 ## BLOOMIN8 actions
 
+A gallery stores image files. A playlist lists which images to show, in what order, and when to change them. The galleries and playlists you create with these actions are stored on the frame.
+
+The official BLOOMIN8 mobile app manages its galleries and playlists in the cloud. Home Assistant can browse image files the app has already stored on the frame. The frame’s local API lists only playlists stored on the frame.
+
+Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
+
 ### Images
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.

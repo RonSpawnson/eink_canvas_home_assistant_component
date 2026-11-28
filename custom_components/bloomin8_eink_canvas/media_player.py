@@ -65,6 +65,18 @@ def _gallery_title(name: str) -> str:
     return "Default gallery" if name == "default" else name
 
 
+def _playlist_media(name: str, children: list[BrowseMedia] | None = None) -> BrowseMedia:
+    return BrowseMedia(
+        title=name,
+        media_class=MediaClass.PLAYLIST,
+        media_content_type=MediaType.PLAYLIST,
+        media_content_id=f"playlist:{name}",
+        can_play=True,
+        can_expand=True,
+        children=children,
+    )
+
+
 def _media_source_images_only_filter(item: BrowseMedia) -> bool:
     """Filter for media_source browsing: keep only images.
 
@@ -352,13 +364,20 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         await runtime.coordinator.async_request_refresh()
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs) -> None:
-        """Play media - show image using /show API."""
-        # HA may pass MediaType.IMAGE ("image") without a trailing slash.
-        if not (media_type.startswith("image/") or media_type == "image"):
-            raise HomeAssistantError(f"Only images are supported, got: {media_type}")
-
+        """Display an image or start a playlist."""
         runtime_data = self._config_entry.runtime_data
         api_client = runtime_data.api_client
+
+        if media_type == MediaType.PLAYLIST:
+            name = media_id.removeprefix("playlist:")
+            if not name or not await api_client.show_playlist(name):
+                raise HomeAssistantError("Could not start the playlist")
+            await runtime_data.coordinator.async_request_refresh()
+            return
+
+        # HA may pass MediaType.IMAGE ("image") without a trailing slash.
+        if not (media_type.startswith("image/") or media_type == "image"):
+            raise HomeAssistantError(f"Only images and playlists are supported, got: {media_type}")
 
         try:
             # Add log
@@ -659,13 +678,17 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         return background
 
     async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
-        """Browse media - show device galleries and local media."""
+        """Browse frame galleries, playlists, and Home Assistant media."""
         try:
             if media_content_id in (None, "", "device_galleries"):
                 return await self._browse_root()
             elif media_content_id.startswith("gallery:"):
                 gallery_name = media_content_id[8:]
                 return await self._browse_gallery_images(gallery_name)
+            elif media_content_id == "playlists":
+                return await self._browse_playlists()
+            elif media_content_id.startswith("playlist:"):
+                return await self._browse_playlist(media_content_id.removeprefix("playlist:"))
             elif media_content_id == "local_media":
                 # Show the *media source root* so the user can browse all providers
                 # (local media, camera sources, streamers, TTS, ...). Individual
@@ -726,14 +749,17 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             for gallery in galleries
             if (name := gallery.get("name"))
         ]
-        children.append(BrowseMedia(
-            title="Home Assistant Media",
-            media_class=MediaClass.DIRECTORY,
-            media_content_type="directory",
-            media_content_id="local_media",
-            can_play=False,
-            can_expand=True,
-        ))
+        children.extend(
+            BrowseMedia(
+                title=title,
+                media_class=MediaClass.DIRECTORY,
+                media_content_type="directory",
+                media_content_id=media_id,
+                can_play=False,
+                can_expand=True,
+            )
+            for title, media_id in (("Playlists", "playlists"), ("Home Assistant Media", "local_media"))
+        )
         return BrowseMedia(
             title="Media Browser",
             media_class=MediaClass.DIRECTORY,
@@ -751,32 +777,9 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
         gallery_data = await api_client.get_gallery_images(gallery_name)
         children = []
-
         for image in gallery_data.get("data", []):
-            image_name = image.get("name", "")
-            image_path = f"/gallerys/{gallery_name}/{image_name}"
-
-            # Always proxy thumbnails through Home Assistant (battery-friendly and
-            # works with remote access). The actual bytes will be provided via
-            # async_get_browse_image() and are cached in-memory.
-            # HA 2025.12.x: the browse-image proxy URL generator lives on
-            # MediaPlayerEntity itself (not in browse_media.py).
-            thumbnail = self.get_browse_image_url(
-                MediaType.IMAGE,
-                image_path,
-                media_image_id=image_path,
-            )
-
-            children.append(BrowseMedia(
-                title=image_name,
-                media_class=MediaClass.IMAGE,
-                media_content_type="image/jpeg",
-                media_content_id=image_path,
-                can_play=True,
-                can_expand=False,
-                thumbnail=thumbnail,
-            ))
-
+            name = image.get("name", "")
+            children.append(self._browse_frame_image(f"/gallerys/{gallery_name}/{name}", name))
         return BrowseMedia(
             title=_gallery_title(gallery_name),
             media_class=MediaClass.DIRECTORY,
@@ -785,4 +788,41 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             can_play=False,
             can_expand=True,
             children=children,
+        )
+
+    async def _browse_playlists(self) -> BrowseMedia:
+        playlists = await self.coordinator.async_list_playlists(use_cache=True)
+        if playlists is None:
+            raise HomeAssistantError("Could not load playlists from the frame")
+        return BrowseMedia(
+            title="Playlists",
+            media_class=MediaClass.DIRECTORY,
+            media_content_type="directory",
+            media_content_id="playlists",
+            can_play=False,
+            can_expand=True,
+            children=[_playlist_media(playlist["name"]) for playlist in playlists],
+        )
+
+    async def _browse_playlist(self, name: str) -> BrowseMedia:
+        playlist = await self.coordinator.async_get_playlist(name, use_cache=True)
+        if playlist is None:
+            raise HomeAssistantError("Could not load the playlist from the frame")
+        children = []
+        for image in playlist["list"]:
+            path = image.get("name") if isinstance(image, dict) else None
+            if isinstance(path, str) and path.startswith("/gallerys/"):
+                children.append(self._browse_frame_image(path, path.rsplit("/", 1)[-1]))
+        return _playlist_media(name, children)
+
+    def _browse_frame_image(self, path: str, title: str) -> BrowseMedia:
+        # Proxy thumbnails so remote clients can browse through Home Assistant.
+        return BrowseMedia(
+            title=title,
+            media_class=MediaClass.IMAGE,
+            media_content_type="image/jpeg",
+            media_content_id=path,
+            can_play=True,
+            can_expand=False,
+            thumbnail=self.get_browse_image_url(MediaType.IMAGE, path, media_image_id=path),
         )

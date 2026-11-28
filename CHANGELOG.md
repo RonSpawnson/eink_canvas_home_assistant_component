@@ -32,6 +32,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ### Media browser
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
+- Browse and play local playlists and their images. Home Assistant caches playlist information so you can browse it while the frame sleeps.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.

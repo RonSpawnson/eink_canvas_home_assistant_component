@@ -1460,25 +1460,26 @@ class EinkCanvasApiClient:
             _LOGGER.error("Error in delete_gallery: %s", err)
             return False
 
-    async def get_playlists(self) -> list[dict[str, Any]]:
-        """List all playlists via GET /playlist/list.
-
-        Returns:
-            List like [{"name": "daily_show", "time": 1739095496}, ...]
-        """
+    async def get_playlists(self, *, wake: bool = True) -> list[dict[str, Any]] | None:
+        """Return None on failure so callers can keep the last known playlists."""
         try:
-            await self.async_ensure_awake()
-            async with self._session.get(f"http://{self._host}{ENDPOINT_PLAYLIST_LIST}") as response:
-                if response.status == 200:
-                    text_response = await response.text()
-                    try:
-                        return json.loads(text_response)
-                    except json.JSONDecodeError as err:
-                        _LOGGER.error("Failed to parse playlists response: %s", err)
-                return []
+            if wake:
+                await self.async_ensure_awake()
+            async with async_timeout.timeout(5):
+                async with self._session.get(f"http://{self._host}{ENDPOINT_PLAYLIST_LIST}") as response:
+                    if response.status == 200:
+                        playlists = await response.json(content_type=None)
+                        if isinstance(playlists, list) and all(
+                            isinstance(playlist, dict)
+                            and isinstance(playlist.get("name"), str)
+                            and playlist["name"]
+                            for playlist in playlists
+                        ):
+                            return playlists
+                        _LOGGER.error("Invalid playlist list from frame")
         except Exception as err:
             _LOGGER.error("Error getting playlists: %s", err)
-            return []
+        return None
 
     async def get_playlist(self, name: str, *, timeout: int = 30) -> dict[str, Any] | None:
         """Get a playlist via GET /playlist.
@@ -1499,12 +1500,11 @@ class EinkCanvasApiClient:
                     params={"name": name},
                 ) as response:
                     if response.status == 200:
-                        text_response = await response.text()
-                        try:
-                            return json.loads(text_response)
-                        except json.JSONDecodeError as err:
-                            _LOGGER.error("Failed to parse playlist response: %s", err)
-                            return None
+                        playlist = await response.json(content_type=None)
+                        if isinstance(playlist, dict) and isinstance(playlist.get("list"), list):
+                            return playlist
+                        _LOGGER.error("Invalid playlist definition from frame: %s", name)
+                        return None
                     response_text = await response.text()
                     _LOGGER.error(
                         "Get playlist failed: %s - %s",

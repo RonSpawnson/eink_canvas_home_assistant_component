@@ -781,7 +781,7 @@ def _register_services(hass: HomeAssistant) -> None:
         """List playlists via GET /playlist/list."""
         entry = _get_single_entry_from_service_call(hass, call)
         runtime_data = _get_runtime_data(hass, entry)
-        playlists = await runtime_data.api_client.get_playlists()
+        playlists = await runtime_data.coordinator.async_list_playlists() or []
         _LOGGER.debug(f"Playlists: {len(playlists)}")
         if SupportsResponse is not None:
             return {"playlists": playlists}
@@ -795,7 +795,7 @@ def _register_services(hass: HomeAssistant) -> None:
         if not name:
             _LOGGER.error("Missing name for get_playlist")
             return {"error": "missing name"} if SupportsResponse is not None else None
-        playlist = await runtime_data.api_client.get_playlist(str(name))
+        playlist = await runtime_data.coordinator.async_get_playlist(str(name))
         if playlist is None:
             _LOGGER.error(f"Get playlist failed: {name}")
             if SupportsResponse is not None:
@@ -977,7 +977,7 @@ def _register_services(hass: HomeAssistant) -> None:
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.put_playlist(payload)
+            success = await runtime_data.coordinator.async_put_playlist(payload)
             if success:
                 _LOGGER.debug(f"Playlist created/updated: {name}")
             else:
@@ -994,7 +994,7 @@ def _register_services(hass: HomeAssistant) -> None:
 
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.delete_playlist(name)
+            success = await runtime_data.coordinator.async_delete_playlist(name)
             if success:
                 _LOGGER.debug(f"Deleted playlist: {name}")
             else:

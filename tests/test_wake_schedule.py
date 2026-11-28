@@ -7,6 +7,14 @@ from custom_components.bloomin8_eink_canvas.api_client import EinkCanvasApiClien
 
 
 class WakeScheduleTests(IsolatedAsyncioTestCase):
+    def _coordinator(self):
+        with patch.object(module, "Store", return_value=Mock(async_load=AsyncMock())):
+            coord = module.EinkCanvasDeviceInfoCoordinator(
+                Mock(), api_client=AsyncMock(), entry=Mock(entry_id="frame")
+            )
+        coord._api.get_next_pull_wake.return_value = None
+        return coord
+
     async def test_schedule_only_uses_enabled_pull_time(self):
         api = object.__new__(EinkCanvasApiClient)
         api._host = "frame.local"
@@ -24,14 +32,8 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         api._session.get.assert_called_with("http://frame.local/upstream/pull_settings")
 
     async def test_schedule_replacement_and_sleeping_frame(self):
-        coord = object.__new__(module.EinkCanvasDeviceInfoCoordinator)
-        coord.hass = Mock()
-        coord._api = AsyncMock()
-        coord._store = Mock()
-        coord._shutdown_requested = False
-        coord._next_wake = 0
-        coord._cancel_wake = None
-        coord._last_successful_update = None
+        coord = self._coordinator()
+        coord._api.get_playlists.return_value = []
         coord.async_refresh = AsyncMock(side_effect=coord._async_update_data)
         coord.data = {"battery": 28}
         future = int(datetime.now(UTC).timestamp()) + 3600
@@ -50,3 +52,70 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
             self.assertEqual(coord.data, {"battery": 28})
             self.assertFalse(coord.last_contact_success)
             self.assertEqual(timer.call_count, 2)
+
+    async def test_playlist_cache_refreshes_without_waking_and_survives_restart(self):
+        coord = self._coordinator()
+        api = coord._api
+        summaries = [{"name": "Travel", "time": 123}]
+        playlist = {"name": "Travel", "type": "duration", "list": []}
+        api.get_playlists.return_value = summaries
+        api.get_playlist.return_value = playlist
+        api.get_device_info.return_value = {"battery": 28}
+
+        coord.data = await coord._async_update_data()
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), summaries)
+        api.get_playlists.assert_awaited_once_with(wake=False)
+        self.assertEqual(await coord.async_get_playlist("Travel", use_cache=True), playlist)
+        await coord._async_update_data()
+        api.get_playlists.assert_awaited_once()
+
+        coord._playlists_updated_at -= 24 * 60 * 60
+        api.get_playlists.return_value = None
+        await coord._async_update_data()
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), summaries)
+        self.assertEqual(await coord.async_get_playlist("Travel", use_cache=True), playlist)
+        api.get_playlist.assert_awaited_once()
+
+        restored = self._coordinator()
+        restored._store.async_load.return_value = coord._cache_contents()
+        await restored.async_load_cached_data()
+        self.assertEqual(restored.data, {"battery": 28})
+        self.assertEqual(await restored.async_list_playlists(use_cache=True), summaries)
+        self.assertEqual(await restored.async_get_playlist("Travel", use_cache=True), playlist)
+        restored._api.get_playlists.assert_not_awaited()
+        restored._api.get_playlist.assert_not_awaited()
+
+        api.get_playlists.return_value = []
+        await coord._async_update_data()
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), [])
+
+    async def test_playlist_writes_update_cached_items_on_success(self):
+        coord = self._coordinator()
+        api = coord._api
+        api.get_playlists.return_value = []
+        api.put_playlist.return_value = True
+        api.delete_playlist.side_effect = [False, True]
+        playlist = {"name": "Travel", "type": "duration", "list": []}
+
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), [])
+        self.assertTrue(await coord.async_put_playlist(playlist))
+        self.assertEqual(await coord.async_get_playlist("Travel", use_cache=True), playlist)
+        self.assertFalse(await coord.async_delete_playlist("Travel"))
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), [{"name": "Travel"}])
+        self.assertTrue(await coord.async_delete_playlist("Travel"))
+        self.assertEqual(await coord.async_list_playlists(use_cache=True), [])
+        api.get_playlists.assert_awaited_once_with(wake=True)
+        api.get_playlist.assert_not_awaited()
+
+    async def test_failed_playlist_list_is_distinct_from_an_empty_frame(self):
+        api = object.__new__(EinkCanvasApiClient)
+        api._host = "frame.local"
+        api._session = MagicMock()
+        api.async_ensure_awake = AsyncMock()
+        reply = Mock(status=200, json=AsyncMock(return_value=[]))
+        api._session.get.return_value.__aenter__.return_value = reply
+
+        self.assertEqual(await api.get_playlists(wake=False), [])
+        reply.status = 503
+        self.assertIsNone(await api.get_playlists(wake=False))
+        api.async_ensure_awake.assert_not_awaited()
