@@ -15,7 +15,7 @@ class ConnectivityTests(TestCase):
         sensor.hass.config.components = {"bluetooth"}
         coordinator = sensor.coordinator
         coordinator.data = {"max_idle": 60}
-        coordinator.last_update_success = True
+        coordinator.last_contact_success = True
         coordinator.last_successful_update = dt_util.utcnow()
         with patch.object(
             binary_sensor.bluetooth, "async_address_present", return_value=True
@@ -30,9 +30,9 @@ class ConnectivityTests(TestCase):
             coordinator.last_successful_update = dt_util.utcnow()
             self.assertTrue(sensor.available)
             self.assertTrue(sensor.is_on)
-            coordinator.last_update_success = False
+            coordinator.last_contact_success = False
             self.assertFalse(sensor.available)
-            coordinator.last_update_success = True
+            coordinator.last_contact_success = True
             coordinator.data = {"max_idle": -1}
             coordinator.last_successful_update -= timedelta(minutes=6)
             self.assertFalse(sensor.available)

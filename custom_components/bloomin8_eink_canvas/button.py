@@ -138,7 +138,6 @@ class EinkRefreshButton(EinkBaseButton):
     async def async_press(self) -> None:
         """Handle the button press."""
         runtime = self._config_entry.runtime_data
-        info = await runtime.api_client.get_device_info(wake=True)
+        info = await runtime.coordinator.async_refresh_frame()
         if info is None:
             raise HomeAssistantError("Could not refresh frame information")
-        runtime.coordinator.async_set_updated_data(info)

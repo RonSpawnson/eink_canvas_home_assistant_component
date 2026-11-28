@@ -19,10 +19,13 @@ known device state is immediately available (even if the device is asleep).
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -47,23 +50,54 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
         hass: HomeAssistant,
         *,
         api_client: EinkCanvasApiClient,
-        entry_id: str,
+        entry: ConfigEntry,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
             name="BLOOMIN8 E-Ink Canvas",
+            config_entry=entry,
             update_interval=None,  # No polling — push-only
-            always_update=False,  # Only notify entities when data actually changes
+            always_update=True,  # Contact status can change even when the snapshot is identical.
         )
         self._api = api_client
-        self._entry_id = entry_id
         self._store: Store[dict[str, Any]] = Store(
             hass,
             STORAGE_VERSION,
-            f"{STORAGE_KEY_PREFIX}.{entry_id}",
+            f"{STORAGE_KEY_PREFIX}.{entry.entry_id}",
         )
         self._last_successful_update: datetime | None = None
+
+        self.last_contact_success = False
+        self._next_wake = 0
+        self._cancel_wake: Callable[[], None] | None = None
+
+    def _schedule_wake(self, epoch: int) -> None:
+        if self._shutdown_requested or (epoch == self._next_wake and self._cancel_wake):
+            return
+        if self._cancel_wake:
+            self._cancel_wake()
+            self._cancel_wake = None
+        self._next_wake = 0
+        if epoch <= dt_util.utcnow().timestamp():
+            return
+
+        async def refresh_after_wake(now: datetime) -> None:
+            self._cancel_wake = None
+            self._next_wake = 0
+            await self.async_refresh()
+
+        # Give Wi-Fi time to reconnect after the frame's own scheduled wake.
+        self._next_wake = epoch
+        self._cancel_wake = async_track_point_in_utc_time(
+            self.hass, refresh_after_wake, datetime.fromtimestamp(epoch, UTC) + timedelta(seconds=5)
+        )
+
+    async def async_shutdown(self) -> None:
+        if self._cancel_wake:
+            self._cancel_wake()
+            self._cancel_wake = None
+        await super().async_shutdown()
 
     @property
     def last_successful_update(self) -> datetime | None:
@@ -75,6 +109,7 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
         cached = await self._store.async_load()
         if cached is not None:
             self.logger.debug("Restored cached device info from disk")
+            self._schedule_wake(cached.pop("_next_pull_wake", 0))
             # Extract and restore the timestamp if present.
             if "_last_update_iso" in cached:
                 try:
@@ -88,45 +123,41 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             # timestamp with utcnow() and would immediately re-save the cache.
             super().async_set_updated_data(cached)
 
-    async def _async_save_cache(self) -> None:
-        """Persist the current data to disk (including timestamp)."""
-        if self.data is not None:
-            cache_data = dict(self.data)
-            if self._last_successful_update is not None:
-                cache_data["_last_update_iso"] = self._last_successful_update.isoformat()
-            await self._store.async_save(cache_data)
+    def _cache_contents(self) -> dict:
+        return {
+            **(self.data or {}),
+            "_last_update_iso": self._last_successful_update.isoformat(),
+            "_next_pull_wake": self._next_wake,
+        }
 
-    def async_set_updated_data(self, data: dict[str, Any] | None) -> None:
-        """Update data and persist if non-None."""
-        if data is not None:
-            # Update timestamp on fresh data.
-            self._last_successful_update = dt_util.utcnow()
-            # Treat pushed snapshots as successful updates.
-            # DataUpdateCoordinator only toggles last_update_success when a refresh
-            # runs; for our push-based model we must keep this in sync so the
-            # diagnostic Device Info sensor can reflect reality after manual refresh/
-            # BLE wake.
-            self.last_update_success = True
-            self.last_exception = None
+    def async_set_updated_data(self, data: dict[str, Any]) -> None:
+        self.last_contact_success = True
+        self._last_successful_update = dt_util.utcnow()
         super().async_set_updated_data(data)
+        self._store.async_delay_save(self._cache_contents, 1)
+
+    async def _read_frame(self, *, wake: bool) -> dict[str, Any] | None:
+        data = await self._api.get_device_info(wake=wake)
+        self.last_contact_success = data is not None
         if data is not None:
-            # Fire-and-forget save (non-blocking).
-            self.hass.async_create_task(self._async_save_cache())
+            self._last_successful_update = dt_util.utcnow()
+            when = await self._api.get_next_pull_wake()
+            if when is not None:
+                self._schedule_wake(when)
+        return data
+
+    async def async_refresh_frame(self) -> dict[str, Any] | None:
+        """Fetch and publish a user-requested snapshot, waking the frame if needed."""
+        data = await self._read_frame(wake=True)
+        if data is not None:
+            self.async_set_updated_data(data)
+        else:
+            self.async_update_listeners()
+        return data
 
     async def _async_update_data(self) -> dict[str, Any] | None:
-        """Fetch the latest device info snapshot.
-
-        Important: this must NOT wake the device via BLE.
-
-        Returns None if the device is offline/asleep. This is expected behavior
-        for battery-powered devices. When called via async_request_refresh()
-        (e.g., after a service call), failures are logged at DEBUG level only.
-        """
-        data = await self._api.get_device_info(wake=False)
+        data = await self._read_frame(wake=False)
         if data is None:
-            # Device is offline/asleep - this is expected for battery devices.
-            self.logger.debug("Device did not respond to /deviceInfo (asleep/offline)")
-            return None
-        else:
-            self._last_successful_update = dt_util.utcnow()
+            return self.data
+        self._store.async_delay_save(self._cache_contents, 1)
         return data

@@ -13,8 +13,10 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         for host in ("first", "second"):
             hass = Mock()
             api = AsyncMock()
-            api.get_device_info.return_value = {"name": host}
-            coordinator = Mock(async_request_refresh=AsyncMock())
+            coordinator = Mock(
+                async_request_refresh=AsyncMock(),
+                async_refresh_frame=AsyncMock(return_value={"name": host}),
+            )
             entry = SimpleNamespace(
                 entry_id=host,
                 data={"host": host},
@@ -32,8 +34,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
                 await buttons[name].async_press()
                 getattr(api, method).assert_awaited_once_with()
             await buttons["Refresh Info"].async_press()
-            api.get_device_info.assert_awaited_once_with(wake=True)
-            coordinator.async_set_updated_data.assert_called_once_with({"name": host})
+            coordinator.async_refresh_frame.assert_awaited_once_with()
             player = EinkDisplayMediaPlayer(coordinator, hass, entry, host, host)
             self.assertTrue(player.has_entity_name)
             self.assertIsNone(player.name)
@@ -47,7 +48,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         entry.runtime_data.api_client = api
         player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
         path = "/gallerys/default/photo.jpg"
-        player._apply_device_info({"image": path}, notify=False)
+        player.coordinator.data = {"image": path}
 
         api.get_image_bytes.return_value = None
         self.assertIsNone(await player.async_get_media_image())

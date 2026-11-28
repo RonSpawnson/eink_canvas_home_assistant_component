@@ -21,7 +21,6 @@ from homeassistant.const import Platform, CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.dispatcher import async_dispatcher_send, dispatcher_send
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import ServiceValidationError
@@ -32,7 +31,6 @@ from .api_client import EinkCanvasApiClient
 from .const import (
     DOMAIN,
     DEFAULT_NAME,
-    SIGNAL_DEVICE_INFO_UPDATED,
     CONF_MAC_ADDRESS,
     normalize_bt_mac,
     CONF_ORIENTATION,
@@ -68,7 +66,6 @@ class RuntimeData:
 
     api_client: EinkCanvasApiClient
     coordinator: EinkCanvasDeviceInfoCoordinator
-    device_info: dict[str, Any] | None = None
     unsub_coordinator_listener: Callable[[], None] | None = None
 
 
@@ -154,7 +151,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     coordinator = EinkCanvasDeviceInfoCoordinator(
         hass,
         api_client=api_client,
-        entry_id=entry.entry_id,
+        entry=entry,
     )
 
     # Store runtime data early so platforms can reference it even if the device is asleep.
@@ -164,10 +161,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     # Store runtime data in hass.data for multi-device service lookup
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = runtime_data
-
-    # Keep runtime_data.device_info in sync with coordinator snapshots.
-    # This allows non-coordinator entities to update from the same cache.
-    signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
 
     device_registry = dr.async_get(hass)
 
@@ -196,29 +189,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
                 hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, CONF_MAC_ADDRESS: mac})
                 hass.config_entries.async_schedule_reload(entry.entry_id)
             _register_frame(coordinator.data)
-            runtime_data.device_info = coordinator.data
-            async_dispatcher_send(hass, signal)
 
     runtime_data.unsub_coordinator_listener = coordinator.async_add_listener(_on_coordinator_update)
 
     # Load cached data from disk first (survives HA restarts).
     await coordinator.async_load_cached_data()
     _register_frame(coordinator.data or {})
-    if coordinator.data is not None and runtime_data.device_info is None:
-        runtime_data.device_info = coordinator.data
-        async_dispatcher_send(hass, signal)
-
-    # Try to fetch fresh data.
-    # IMPORTANT: If the device is asleep, the refresh returns None; we must not
-    # overwrite cached data with None (otherwise all entities become unavailable
-    # after HA restart).
-    cached_snapshot = coordinator.data
     await coordinator.async_refresh()
-    if coordinator.data is None and cached_snapshot is not None:
-        coordinator.last_update_success = False
-        coordinator.data = cached_snapshot
-        runtime_data.device_info = cached_snapshot
-        async_dispatcher_send(hass, signal)
 
     # Register services (only once, on first entry)
     if not hass.services.has_service(DOMAIN, "update_settings"):
@@ -557,17 +534,12 @@ def _register_services(hass: HomeAssistant) -> None:
     ) -> tuple[int, int]:
         """Get screen resolution from device info, with safe fallback."""
         runtime_data = _get_runtime_data(hass, entry)
-        api_client = runtime_data.api_client
-        device_info = runtime_data.device_info
+        device_info = runtime_data.coordinator.data
 
         if not device_info:
-            device_info = await api_client.get_device_info(wake=True)
+            device_info = await runtime_data.coordinator.async_refresh_frame()
 
         if device_info:
-            if runtime_data.device_info is not device_info:
-                runtime_data.device_info = device_info
-                signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-                dispatcher_send(hass, signal)
             width = int(device_info.get("width", 1200) or 1200)
             height = int(device_info.get("height", 1600) or 1600)
             return _snap_to_supported_sizes(width, height)
@@ -639,12 +611,9 @@ def _register_services(hass: HomeAssistant) -> None:
             if success:
                 settings_str = ", ".join([f"{k}: {v}" for k, v in settings_data.items()])
                 _LOGGER.debug(f"Device settings updated: {settings_str}")
-                cached = runtime_data.device_info or {}
+                cached = runtime_data.coordinator.data or {}
                 updated = {**cached, **settings_data}
-                runtime_data.device_info = updated
                 runtime_data.coordinator.async_set_updated_data(updated)
-                signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-                dispatcher_send(hass, signal)
             else:
                 _LOGGER.error("Settings update failed")
 
@@ -674,12 +643,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 )
                 if uploaded_path:
                     _LOGGER.debug(f"Uploaded image from URL to {uploaded_path}")
-                    device_info = await runtime_data.api_client.get_device_info(wake=True)
-                    if device_info:
-                        runtime_data.device_info = device_info
-                        runtime_data.coordinator.async_set_updated_data(device_info)
-                        signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-                        dispatcher_send(hass, signal)
+                    await runtime_data.coordinator.async_refresh_frame()
                 else:
                     _LOGGER.error("Frame rejected the image upload")
             except Exception as err:
@@ -835,12 +799,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 )
                 if uploaded_path:
                     _LOGGER.debug(f"Uploaded image data to {uploaded_path}")
-                    device_info = await runtime_data.api_client.get_device_info(wake=True)
-                    if device_info:
-                        runtime_data.device_info = device_info
-                        runtime_data.coordinator.async_set_updated_data(device_info)
-                        signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry.entry_id}"
-                        dispatcher_send(hass, signal)
+                    await runtime_data.coordinator.async_refresh_frame()
                 else:
                     _LOGGER.error(f"Upload failed for image data: {safe_filename}")
             except Exception as err:

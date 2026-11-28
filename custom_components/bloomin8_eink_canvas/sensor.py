@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
 
 from homeassistant.components.sensor import (
     SensorEntity,
@@ -72,13 +71,6 @@ class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
         # Coordinator drives updates.
         self._attr_should_poll = False
 
-    def _device_info_snapshot(self) -> dict[str, Any] | None:
-        # Return cached data if available (coordinator or runtime cache).
-        # This allows sensors to show last known values when the device is offline.
-        if self.coordinator.data:
-            return self.coordinator.data
-        return self._config_entry.runtime_data.device_info
-
     async def async_added_to_hass(self) -> None:
         """Initialize state from cached coordinator data.
 
@@ -99,7 +91,7 @@ class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
         value when the device is offline/asleep, which is expected behavior
         for battery-powered devices that sleep for hours/days.
         """
-        return self._device_info_snapshot() is not None
+        return self.coordinator.data is not None
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -111,26 +103,6 @@ class EinkBaseCoordinatorSensor(CoordinatorEntity, SensorEntity):
             model="E-Ink Canvas",
             # configuration_url=f"http://{self._host}",  # Disabled to prevent external access
         )
-
-    def _get_device_info(self) -> dict | None:
-        """Get device info from shared runtime data."""
-        runtime_data = self._config_entry.runtime_data
-        return runtime_data.device_info
-
-    async def _fetch_device_info(self) -> dict | None:
-        """Fetch device info directly from device using API client."""
-        if not self._attr_should_poll:
-            return None
-
-        runtime_data = self._config_entry.runtime_data
-        api_client = runtime_data.api_client
-
-        # Periodic polling should never wake the device via BLE.
-        device_info = await api_client.get_device_info(wake=False)
-        if device_info:
-            # Update shared runtime data
-            runtime_data.device_info = device_info
-        return device_info
 
 
 class EinkLastUpdateSensor(EinkBaseCoordinatorSensor, RestoreEntity):
@@ -198,7 +170,7 @@ class EinkBatterySensor(EinkBaseCoordinatorSensor):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
+        device_info = self.coordinator.data
         self._attr_native_value = device_info.get("battery", 0) if device_info else None
         super()._handle_coordinator_update()
 
@@ -222,7 +194,7 @@ class EinkStorageSensor(EinkBaseCoordinatorSensor):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot() or {}
+        device_info = self.coordinator.data or {}
         free_size = device_info.get("free_size")
         self._attr_native_value = None
         if device_info.get("fs_ready") is not False and type(free_size) is int and free_size >= 0:
@@ -243,7 +215,7 @@ class EinkWifiSSIDSensor(EinkBaseCoordinatorSensor):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
+        device_info = self.coordinator.data
         if device_info:
             self._attr_native_value = device_info.get("sta_ssid", "Unknown")
         else:
@@ -264,7 +236,7 @@ class EinkScreenResolutionSensor(EinkBaseCoordinatorSensor):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        device_info = self._device_info_snapshot()
+        device_info = self.coordinator.data
         if device_info:
             width = device_info.get("width", 0)
             height = device_info.get("height", 0)

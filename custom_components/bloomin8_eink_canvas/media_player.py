@@ -23,7 +23,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.exceptions import HomeAssistantError
@@ -33,7 +32,6 @@ from .thumbnail_utils import BytesLruTtlCache, guess_image_content_type
 from .const import (
     DOMAIN,
     DEFAULT_NAME,
-    SIGNAL_DEVICE_INFO_UPDATED,
     CONF_ORIENTATION,
     CONF_FILL_MODE,
     CONF_CONTAIN_COLOR,
@@ -105,7 +103,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
         features = MediaPlayerEntityFeature.PLAY_MEDIA | MediaPlayerEntityFeature.BROWSE_MEDIA
-        if self._device_info and self._device_info.get("play_type") in (1, 2):
+        if self.coordinator.data and self.coordinator.data.get("play_type") in (1, 2):
             features |= MediaPlayerEntityFeature.NEXT_TRACK
         return features
 
@@ -132,14 +130,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         # device image and keeping the Canvas awake.
         self._attr_media_image_remotely_accessible = False
         self._attr_has_entity_name = True
-        self._device_info = None
         self._screen_width = None
         self._screen_height = None
         # Updates are driven by the shared coordinator (if polling enabled) or by
         # action-driven refreshes that push new snapshots into the coordinator.
         self._attr_should_poll = False
-        self._unsub_dispatcher = None
-        self._signal = f"{SIGNAL_DEVICE_INFO_UPDATED}_{config_entry.entry_id}"
 
         # In-memory cache for the currently displayed image.
         self._media_image_cache_lock = asyncio.Lock()
@@ -159,44 +154,19 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         """Register callbacks when entity is added."""
         await super().async_added_to_hass()
 
-        # Keep the legacy dispatcher for non-coordinator update paths.
-        # (Thread-safety: schedule_update_ha_state is safe.)
-        self._unsub_dispatcher = async_dispatcher_connect(
-            self.hass,
-            self._signal,
-            self._handle_runtime_data_updated,
-        )
-
         # Apply cached device info once on startup so the entity is usable
         # immediately after HA restart even if the device is asleep.
         self._handle_coordinator_update()
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Clean up callbacks."""
-        if self._unsub_dispatcher is not None:
-            self._unsub_dispatcher()
-            self._unsub_dispatcher = None
-        await super().async_will_remove_from_hass()
-
-    @callback
-    def _handle_runtime_data_updated(self) -> None:
-        """Handle runtime data updates (no network I/O)."""
-        # Thread-safety: use sync helper safe from any thread.
-        self.schedule_update_ha_state(False)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle coordinator updates (no network I/O)."""
-        runtime_data = self._config_entry.runtime_data
-        self._apply_device_info(self.coordinator.data or runtime_data.device_info, notify=False)
+        self._apply_device_info(self.coordinator.data)
         super()._handle_coordinator_update()
 
-    def _apply_device_info(self, device_info: dict | None, *, notify: bool) -> None:
-        """Apply device info to entity and shared runtime data."""
-        runtime_data = self._config_entry.runtime_data
-
+    def _apply_device_info(self, device_info: dict | None) -> None:
+        """Apply frame state and screen dimensions."""
         if device_info:
-            self._device_info = device_info
             self._attr_state = MediaPlayerState.ON
 
             # Store screen resolution on first update
@@ -209,25 +179,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                     self._screen_height,
                 )
 
-            runtime_data.device_info = device_info
         else:
             self._attr_state = MediaPlayerState.OFF
-            self._device_info = None
-
-        if notify:
-            async_dispatcher_send(self.hass, self._signal)
-
-    async def _async_fetch_device_info(self) -> None:
-        """Fetch device info from device on-demand (even if polling is disabled)."""
-        runtime_data = self._config_entry.runtime_data
-        api_client = runtime_data.api_client
-
-        # On-demand fetch is user/action-driven: allow BLE wake.
-        device_info = await api_client.get_device_info(wake=True)
-        # Push snapshot into coordinator so other entities update even when
-        # periodic polling is disabled.
-        runtime_data.coordinator.async_set_updated_data(device_info)
-        self._apply_device_info(device_info, notify=True)
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -242,8 +195,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def media_image_url(self) -> str | None:
         """Return the current image URL for display."""
-        if self._device_info and self._device_info.get("image"):
-            return f"http://{self._host}{self._device_info['image']}"
+        if self.coordinator.data and self.coordinator.data.get("image"):
+            return f"http://{self._host}{self.coordinator.data['image']}"
         return None
 
     async def async_get_media_image(self) -> tuple[bytes, str] | None:
@@ -254,8 +207,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         if the UI refreshes the image frequently.
         """
         image_path: str | None = None
-        if self._device_info:
-            image_path = self._device_info.get("image")
+        if self.coordinator.data:
+            image_path = self.coordinator.data.get("image")
 
         if not image_path:
             return None
@@ -380,16 +333,15 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def media_title(self) -> str | None:
         """Return the current media title."""
-        if not self._device_info or not self._device_info.get("image"):
+        if not self.coordinator.data or not self.coordinator.data.get("image"):
             return None
 
-        image_path = self._device_info.get("image", "")
+        image_path = self.coordinator.data.get("image", "")
         return image_path.split("/")[-1] if "/" in image_path else image_path
 
     async def async_update(self) -> None:
         """Update entity state from cached coordinator/runtime data (no I/O)."""
-        runtime_data = self._config_entry.runtime_data
-        self._apply_device_info(self.coordinator.data or runtime_data.device_info, notify=False)
+        self._apply_device_info(self.coordinator.data)
 
     async def async_media_next_track(self) -> None:
         """Play next track (show next image)."""
@@ -422,7 +374,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
             # Ensure we have screen resolution
             if self._screen_width is None or self._screen_height is None:
-                await self._async_fetch_device_info()
+                await runtime_data.coordinator.async_refresh_frame()
 
             if self._screen_width is None or self._screen_height is None:
                 _LOGGER.error("Failed to detect screen resolution")
@@ -435,7 +387,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                     _LOGGER.debug(f"Successfully displayed image via /show API: {media_id}")
                 else:
                     _LOGGER.error(f"Failed to show image: {media_id}")
-                await self._async_fetch_device_info()
+                await runtime_data.coordinator.async_refresh_frame()
                 return
 
             # Handle external images - upload and show
@@ -468,7 +420,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 _LOGGER.error(f"Failed to show uploaded image: {filename}")
 
             # Refresh device info
-            await self._async_fetch_device_info()
+            await runtime_data.coordinator.async_refresh_frame()
 
         except Exception as err:
             _LOGGER.error(f"Error playing media: {str(err)}")

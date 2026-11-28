@@ -53,14 +53,14 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
             # Without a BLE sighting, even a frame configured to stay awake
             # needs recent Wi-Fi evidence.
             return self._http_reachable(default_window=timedelta(minutes=5)) is True
-        return self.coordinator.data is not None or self._entry.runtime_data.device_info is not None
+        return self.coordinator.data is not None
 
     @property
     def is_on(self) -> bool | None:
         return self._http_reachable(default_window=None)
 
     def _http_reachable(self, *, default_window: timedelta | None) -> bool | None:
-        if self.coordinator.data is None or not self.coordinator.last_update_success:
+        if self.coordinator.data is None or not self.coordinator.last_contact_success:
             return False
         last_ok = self.coordinator.last_successful_update
         if last_ok is None:

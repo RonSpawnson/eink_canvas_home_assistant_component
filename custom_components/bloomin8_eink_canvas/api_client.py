@@ -426,6 +426,26 @@ class EinkCanvasApiClient:
             _LOGGER.debug("Error getting status (details)", exc_info=err)
             return None
 
+    async def get_next_pull_wake(self) -> int | None:
+        """Return the next scheduled pull epoch, zero if disabled, or None on failure."""
+        try:
+            async with asyncio.timeout(3):
+                async with self._session.get(f"http://{self._host}/upstream/pull_settings") as resp:
+                    if resp.status != 200:
+                        return None
+                    settings = await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return None
+
+        if not isinstance(settings, dict):
+            return None
+        if settings.get("upstream_on") is False:
+            return 0
+        when = settings.get("next_cron_time")
+        if settings.get("upstream_on") is True and type(when) is int and 0 <= when < 2**32:
+            return when
+        return None
+
     async def get_device_info(
         self,
         *,

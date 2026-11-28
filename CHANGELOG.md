@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Scheduled wake updates
+- Refresh frame status during a scheduled image pull. All entities use one coordinator snapshot and keep their last readings when the frame sleeps.
+
 ### Dashboard artwork
 - Opening the dashboard leaves a sleeping frame asleep, including after a Home Assistant restart.
 

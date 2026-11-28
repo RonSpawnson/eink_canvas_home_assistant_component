@@ -60,8 +60,6 @@ def normalize_bt_mac(address: str | None) -> str | None:
 
 
 # Dispatcher signal base for notifying entities that cached runtime data changed.
-# Entities use: f"{SIGNAL_DEVICE_INFO_UPDATED}_{entry_id}".
-SIGNAL_DEVICE_INFO_UPDATED = f"{DOMAIN}_device_info_updated"
 
 # Confirmed BLE details from reverse engineering (mistrsoft/bloomin8_bt_wake)
 BLE_SERVICE_UUID = "0000f000-0000-1000-8000-00805f9b34fb"

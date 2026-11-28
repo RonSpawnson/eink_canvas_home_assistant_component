@@ -6,11 +6,11 @@ import logging
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_NAME, EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 
-from .runtime_updates import connect_device_info_updated
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, DEFAULT_NAME
 
@@ -66,14 +66,15 @@ async def async_setup_entry(
         EinkWakeSensitivitySelect(hass, config_entry, host, name),
     ]
 
-    async_add_entities(selects, True)
+    async_add_entities(selects)
 
 
-class EinkBaseSelect(SelectEntity):
+class EinkBaseSelect(CoordinatorEntity, SelectEntity):
     """Base class for BLOOMIN8 E-Ink Canvas select inputs."""
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
         """Initialize the select input."""
+        super().__init__(config_entry.runtime_data.coordinator)
         self.hass = hass
         self._config_entry = config_entry
         self._host = host
@@ -82,34 +83,6 @@ class EinkBaseSelect(SelectEntity):
         self._attr_entity_category = EntityCategory.CONFIG
         # Never poll directly; we update from shared coordinator/runtime cache.
         self._attr_should_poll = False
-        self._unsub_dispatcher = None
-
-    async def async_added_to_hass(self) -> None:
-        """Register callbacks when entity is added."""
-        await super().async_added_to_hass()
-
-        self._unsub_dispatcher = connect_device_info_updated(
-            self.hass,
-            entry_id=self._config_entry.entry_id,
-            callback=self._handle_runtime_data_updated,
-        )
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Clean up callbacks."""
-        if self._unsub_dispatcher is not None:
-            self._unsub_dispatcher()
-            self._unsub_dispatcher = None
-        await super().async_will_remove_from_hass()
-
-    @callback
-    def _handle_runtime_data_updated(self) -> None:
-        """Handle runtime data updates (no network I/O)."""
-        # Thread-safety: use sync helper safe from any thread.
-        # Important: these entities compute their state in async_update() based on
-        # runtime_data.device_info. If we don't force a refresh here, HA will only
-        # re-write the *existing* state and the UI won't reflect external changes
-        # (e.g. settings changed via curl + manual refresh).
-        self.schedule_update_ha_state(True)
 
     @property
     def available(self) -> bool:
@@ -118,7 +91,7 @@ class EinkBaseSelect(SelectEntity):
         Available if we have any cached device info. This allows select entities
         to show the last known value when the device is offline/asleep.
         """
-        return self._get_device_info() is not None
+        return self.coordinator.data is not None
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -130,11 +103,6 @@ class EinkBaseSelect(SelectEntity):
             model="E-Ink Canvas",
             # configuration_url=f"http://{self._host}",  # Disabled to prevent external access
         )
-
-    def _get_device_info(self) -> dict | None:
-        """Get device info from shared runtime data."""
-        runtime_data = self._config_entry.runtime_data
-        return runtime_data.device_info
 
 
 class EinkSleepDurationSelect(EinkBaseSelect):
@@ -148,20 +116,17 @@ class EinkSleepDurationSelect(EinkBaseSelect):
         self._attr_icon = "mdi:sleep"
         self._attr_options = list(SLEEP_DURATION_OPTIONS.keys())
 
-    async def async_update(self) -> None:
-        """Update the select input value."""
-        device_info = self._get_device_info()
+    @property
+    def current_option(self) -> str:
+        device_info = self.coordinator.data
         if device_info:
             current_value = device_info.get("sleep_duration", 86400)
             # Find the matching option
             for option, value in SLEEP_DURATION_OPTIONS.items():
                 if value == current_value:
-                    self._attr_current_option = option
-                    return
+                    return option
             # Default to 1 day if no match found
-            self._attr_current_option = "1 day"
-        else:
-            self._attr_current_option = "1 day"
+        return "1 day"
 
     async def async_select_option(self, option: str) -> None:
         """Set the sleep duration."""
@@ -192,43 +157,37 @@ class EinkMaxIdleSelect(EinkBaseSelect):
         self._attr_icon = "mdi:timer"
         self._attr_options = list(MAX_IDLE_OPTIONS.keys())
 
-    async def async_update(self) -> None:
-        """Update the select input value."""
-        device_info = self._get_device_info()
+    @property
+    def current_option(self) -> str:
+        device_info = self.coordinator.data
         if device_info:
             current_value = device_info.get("max_idle", 300)
             # Find the matching option
             for option, value in MAX_IDLE_OPTIONS.items():
                 if value == current_value:
-                    self._attr_current_option = option
-                    return
+                    return option
             # No exact match found - find the closest option
             # This handles firmware values not in our predefined list
             if current_value == -1:
-                self._attr_current_option = "never sleep"
+                return "never sleep"
             elif current_value <= 10:
-                self._attr_current_option = "10 seconds"
+                return "10 seconds"
             elif current_value <= 30:
-                self._attr_current_option = "30 seconds"
+                return "30 seconds"
             elif current_value <= 60:
-                self._attr_current_option = "1 minute"
+                return "1 minute"
             elif current_value <= 120:
-                self._attr_current_option = "2 minutes"
+                return "2 minutes"
             elif current_value <= 180:
-                self._attr_current_option = "3 minutes"
+                return "3 minutes"
             elif current_value <= 300:
-                self._attr_current_option = "5 minutes"
+                return "5 minutes"
             elif current_value <= 600:
-                self._attr_current_option = "10 minutes"
+                return "10 minutes"
             else:
-                self._attr_current_option = "10 minutes"
-            _LOGGER.debug(
-                "max_idle=%s not in options, using closest match: %s",
-                current_value,
-                self._attr_current_option,
-            )
+                return "10 minutes"
         else:
-            self._attr_current_option = "5 minutes"
+            return "5 minutes"
 
     async def async_select_option(self, option: str) -> None:
         """Set the max idle time."""
@@ -269,20 +228,17 @@ class EinkWakeSensitivitySelect(EinkBaseSelect):
         self._attr_icon = "mdi:gesture-tap"
         self._attr_options = list(WAKE_SENSITIVITY_OPTIONS.keys())
 
-    async def async_update(self) -> None:
-        """Update the select input value."""
-        device_info = self._get_device_info()
+    @property
+    def current_option(self) -> str:
+        device_info = self.coordinator.data
         if device_info:
             current_value = device_info.get("idx_wake_sens", 3)
             # Find the matching option
             for option, value in WAKE_SENSITIVITY_OPTIONS.items():
                 if value == current_value:
-                    self._attr_current_option = option
-                    return
+                    return option
             # Default to medium if no match found
-            self._attr_current_option = "medium"
-        else:
-            self._attr_current_option = "medium"
+        return "medium"
 
     async def async_select_option(self, option: str) -> None:
         """Set the wake sensitivity."""

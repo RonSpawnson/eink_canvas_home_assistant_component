@@ -264,7 +264,6 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(integration, "EinkCanvasApiClient"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
             patch.object(integration.dr, "async_get") as registry,
-            patch.object(integration, "async_dispatcher_send"),
         ):
             await integration.async_setup_entry(hass, entry)
             hass.config_entries.async_update_entry.assert_not_called()
