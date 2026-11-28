@@ -157,7 +157,8 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.flow._ble_address = MAC
         self.read.return_value = None
 
-        async def wake(*args, on_ssid, **kwargs):
+        async def wake(*args, on_connected, on_ssid, **kwargs):
+            on_connected(MAC)
             on_ssid("Kitchen Wi-Fi")
             if not self.wake.return_value.ip_address:
                 await asyncio.Future()
@@ -168,8 +169,34 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             with self.subTest(host=host), patch.object(flow, "DISCOVERY_TIMEOUT", 0.01), patch.object(flow, "HTTP_READY_TIMEOUT", 0.01):
                 self.wake.return_value.ip_address = host
                 result = await self.flow.async_step_bluetooth_confirm({})
+                self.assertEqual(result["step_id"], "recovery")
                 self.assertEqual(result["errors"], {"base": "frame_wifi_unreachable"})
                 self.assertEqual(result["description_placeholders"], {"ssid": "Kitchen Wi-Fi"})
+
+        self.wake.return_value.ip_address = HOST
+        self.read.return_value = INFO
+        result = await self.flow.async_step_recovery({"action": "retry"})
+        self.assertEqual(result["data"]["host"], HOST)
+
+    async def test_wifi_setup_verifies_network_and_discards_credentials(self):
+        self.flow._ble_address = MAC
+        self.flow._record_connection(MAC)
+        self.wake.return_value.ip_address = None
+        result = await self.flow.async_step_bluetooth_confirm({})
+        self.assertEqual(result["step_id"], "recovery")
+        self.assertEqual(result["errors"], {"base": "frame_unreachable"})
+        result = await self.flow.async_step_recovery({"action": "wifi"})
+        self.wake.return_value.ip_address = HOST
+        self.assertEqual(result["step_id"], "wifi")
+        fields = {"ssid": "Test network", "password": "test-only"}
+        self.read.return_value = INFO | {"sta_ssid": "Previous network"}
+        retry = await self.flow.async_step_wifi(fields)
+        self.assertEqual(retry["errors"], {"base": "wifi_join_failed"})
+        self.read.return_value = INFO | {"sta_ssid": "Test network"}
+        result = await self.flow.async_step_wifi(fields)
+        self.assertEqual(result["data"]["mac_address"], MAC)
+        self.assertNotIn("password", result["data"])
+        self.assertNotIn("ssid", result["data"])
 
     async def test_bluetooth_timeout_opens_manual_form(self):
         self.flow._ble_address = MAC

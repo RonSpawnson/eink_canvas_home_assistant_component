@@ -56,6 +56,7 @@ class _DiscoveredCandidate:
     name: str | None
     sn: str
     bt_mac_norm: str
+    ssid: str | None = None
 
 
 def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> bool:
@@ -88,7 +89,7 @@ async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | 
     sn = info.get("sn")
     if not mac or not isinstance(sn, str) or not sn.strip():
         return None
-    return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac)
+    return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac, info.get("sta_ssid"))
 
 
 async def _read_frame_after_wake(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | None:
@@ -203,6 +204,53 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # A greeting can name the network before the frame has an IP address.
         self._reported_ssid = ssid
 
+    async def async_step_recovery(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            if user_input["action"] == "wifi":
+                return await self.async_step_wifi()
+            return await self._wake_and_discover()
+        return self.async_show_form(
+            step_id="recovery",
+            data_schema=vol.Schema({
+                vol.Required("action", default="retry"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["retry", "wifi"], translation_key="recovery_action",
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }),
+            errors={"base": "frame_wifi_unreachable" if self._reported_ssid else "frame_unreachable"},
+            description_placeholders={"ssid": self._reported_ssid} if self._reported_ssid else {},
+        )
+
+    async def async_step_wifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        assert self._ble_address is not None
+        errors = {}
+        ssid = self._reported_ssid
+        if user_input is not None:
+            ssid = user_input["ssid"]
+            result = await async_ble_wake(
+                self.hass, self._ble_address, wifi=(ssid, user_input.get("password", "")),
+                on_connected=self._record_connection,
+            )
+            if result.ip_address:
+                frame = await _read_frame_after_wake(self.hass, result.ip_address)
+                if frame and frame.bt_mac_norm == self._ble_address and frame.ssid == ssid:
+                    return await self._finish(frame)
+            errors["base"] = "wifi_join_failed"
+        schema = vol.Schema({
+            vol.Required("ssid"): str,
+            vol.Optional("password"): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+        })
+        return self.async_show_form(
+            step_id="wifi", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {"ssid": ssid} if ssid else None
+            ),
+        )
+
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
         try:
@@ -289,12 +337,10 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "wrong_device"
             else:
                 return await self._finish(frame, entry)
-        placeholders = {}
         if already_woken and (user_input is None or errors.get("base") == ERROR_CANNOT_CONNECT):
-            if self._reported_ssid:
-                errors["base"] = "frame_wifi_unreachable"
-                placeholders["ssid"] = self._reported_ssid
-            elif user_input is None:
+            if self._connected_address == self._ble_address:
+                return await self.async_step_recovery()
+            if user_input is None:
                 errors["base"] = "discovery_failed"
         schema = vol.Schema({vol.Required(CONF_HOST): str})
         return self.async_show_form(
@@ -303,7 +349,6 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 schema, user_input if user_input is not None else entry.data if entry else None
             ),
             errors=errors,
-            description_placeholders=placeholders,
         )
 
 

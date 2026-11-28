@@ -26,6 +26,20 @@
             "bluetooth_confirm": {
                 "title": "Set up the discovered frame",
                 "description": "Do you want to set up the {name} frame?"
+            },
+            "wifi": {
+                "title": "Connect the frame to Wi-Fi",
+                "description": "Home Assistant sends these credentials to the selected frame through a Bluetooth proxy.",
+                "data": {
+                    "ssid": "Network name (SSID)",
+                    "password": "Wi-Fi password"
+                }
+            },
+            "recovery": {
+                "title": "Connect the frame to Wi-Fi",
+                "data": {
+                    "action": "How would you like to continue?"
+                }
             }
         },
         "error": {
@@ -34,7 +48,9 @@
             "unknown": "Unexpected error occurred",
             "frame_wifi_unreachable": "The frame reported the Wi-Fi network “{ssid}”, but Home Assistant could not reach it after waking it. Check that this is the correct network and that the frame can connect to it.",
             "discovery_failed": "Could not read the Wi-Fi address over Bluetooth. Enter its IP address to continue.",
-            "wrong_device": "This IP address belongs to a different frame."
+            "wrong_device": "This IP address belongs to a different frame.",
+            "frame_unreachable": "Home Assistant connected to the frame over Bluetooth but could not reach it over Wi-Fi.",
+            "wifi_join_failed": "Could not verify the frame on this Wi-Fi network. Check the credentials, proxy range, and network access from Home Assistant."
         },
         "abort": {
             "already_configured": "Device is already configured",
@@ -81,6 +97,12 @@
         "discovered_device": {
             "options": {
                 "manual": "Enter IP address manually"
+            }
+        },
+        "recovery_action": {
+            "options": {
+                "retry": "Retry the connection",
+                "wifi": "Configure Wi-Fi"
             }
         }
     },
