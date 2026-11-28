@@ -110,6 +110,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 8
 
     def __init__(self) -> None:
+        self._joined_host: str | None = None
         self._reported_ssid: str | None = None
         self._connected_address: str | None = None
         self._ble_address: str | None = None
@@ -226,19 +227,30 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_wifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         assert self._ble_address is not None
         errors = {}
-        ssid = self._reported_ssid
+        suggested = {"ssid": self._reported_ssid} if self._reported_ssid else {}
         if user_input is not None:
             ssid = user_input["ssid"]
-            result = await async_ble_wake(
-                self.hass, self._ble_address, wifi=(ssid, user_input.get("password", "")),
-                on_connected=self._record_connection,
-            )
-            if result.ip_address:
-                frame = await _read_frame_after_wake(self.hass, result.ip_address)
-                if frame and frame.bt_mac_norm == self._ble_address and frame.ssid == ssid:
+            name = user_input.get(CONF_NAME, "").strip()
+            suggested = {CONF_NAME: name, "ssid": ssid}
+            frame = await _read_frame(self.hass, self._joined_host) if self._joined_host else None
+            if not frame or frame.bt_mac_norm != self._ble_address or frame.ssid != ssid:
+                result = await async_ble_wake(
+                    self.hass, self._ble_address, wifi=(ssid, user_input.get("password", "")),
+                    on_connected=self._record_connection,
+                )
+                frame = await _read_frame_after_wake(self.hass, result.ip_address) if result.ip_address else None
+            if not frame or frame.bt_mac_norm != self._ble_address or frame.ssid != ssid:
+                errors["base"] = "wifi_join_failed"
+            elif not name or name == frame.name:
+                return await self._finish(frame)
+            else:
+                self._joined_host = frame.host
+                if await EinkCanvasApiClient(self.hass, frame.host).update_settings({CONF_NAME: name}):
+                    frame.name = name
                     return await self._finish(frame)
-            errors["base"] = "wifi_join_failed"
+                errors["base"] = "name_update_failed"
         schema = vol.Schema({
+            vol.Optional(CONF_NAME): str,
             vol.Required("ssid"): str,
             vol.Optional("password"): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
@@ -247,7 +259,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="wifi", errors=errors,
             data_schema=self.add_suggested_values_to_schema(
-                schema, {"ssid": ssid} if ssid else None
+                schema, suggested
             ),
         )
 

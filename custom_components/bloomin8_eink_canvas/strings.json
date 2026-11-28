@@ -28,11 +28,12 @@
                 "description": "Do you want to set up the {name} frame?"
             },
             "wifi": {
-                "title": "Connect the frame to Wi-Fi",
-                "description": "Home Assistant sends these credentials to the selected frame through a Bluetooth proxy.",
+                "title": "Device setup",
+                "description": "Enter the Wi-Fi network details for this frame. Leave the device name blank to keep its current name.",
                 "data": {
-                    "ssid": "Network name (SSID)",
-                    "password": "Wi-Fi password"
+                    "name": "Device name",
+                    "ssid": "Network name",
+                    "password": "Network password"
                 }
             },
             "recovery": {
@@ -50,7 +51,8 @@
             "discovery_failed": "Could not read the Wi-Fi address over Bluetooth. Enter its IP address to continue.",
             "wrong_device": "This IP address belongs to a different frame.",
             "frame_unreachable": "Home Assistant connected to the frame over Bluetooth but could not reach it over Wi-Fi.",
-            "wifi_join_failed": "Could not verify the frame on this Wi-Fi network. Check the credentials, proxy range, and network access from Home Assistant."
+            "wifi_join_failed": "Could not verify the frame on this Wi-Fi network. Check the credentials, proxy range, and network access from Home Assistant.",
+            "name_update_failed": "The frame joined the network, but Home Assistant could not save its name. Try again."
         },
         "abort": {
             "already_configured": "Device is already configured",

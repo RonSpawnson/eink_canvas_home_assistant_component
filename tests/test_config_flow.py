@@ -188,12 +188,22 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         result = await self.flow.async_step_recovery({"action": "wifi"})
         self.wake.return_value.ip_address = HOST
         self.assertEqual(result["step_id"], "wifi")
-        fields = {"ssid": "Test network", "password": "test-only"}
+        self.assertEqual(list(result["data_schema"].schema), ["name", "ssid", "password"])
+        fields = {"name": "Living Room", "ssid": "Test network", "password": "test-only"}
+        rename = AsyncMock(side_effect=[False, True])
+        flow.EinkCanvasApiClient.return_value.update_settings = rename
         self.read.return_value = INFO | {"sta_ssid": "Previous network"}
         retry = await self.flow.async_step_wifi(fields)
         self.assertEqual(retry["errors"], {"base": "wifi_join_failed"})
+        rename.assert_not_awaited()
         self.read.return_value = INFO | {"sta_ssid": "Test network"}
-        result = await self.flow.async_step_wifi(fields)
+        retry = await self.flow.async_step_wifi(fields)
+        self.assertEqual(retry["errors"], {"base": "name_update_failed"})
+        self.wake.reset_mock()
+        result = await self.flow.async_step_wifi({"name": "Living Room", "ssid": "Test network"})
+        self.wake.assert_not_awaited()
+        rename.assert_awaited_with({"name": "Living Room"})
+        self.assertEqual(result["title"], "Living Room")
         self.assertEqual(result["data"]["mac_address"], MAC)
         self.assertNotIn("password", result["data"])
         self.assertNotIn("ssid", result["data"])
