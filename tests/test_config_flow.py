@@ -67,10 +67,24 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.flow.async_set_unique_id.assert_awaited_once_with(MAC, raise_on_progress=False)
         self.wake.assert_not_awaited()
 
-    async def test_new_setup_turns_off_beeper(self):
+    async def test_new_setup_asks_before_disabling_buzzer(self):
         self.read.return_value = INFO | {"beep_on": True}
         update = flow.EinkCanvasApiClient.return_value.update_settings = AsyncMock(return_value=True)
         result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["step_id"], "buzzer")
+        update.assert_not_awaited()
+        result = await self.flow.async_step_buzzer({"action": "disable"})
+        self.assertEqual(result["data"]["mac_address"], MAC)
+        update.assert_awaited_once_with({"beep_on": False})
+
+    async def test_buzzer_can_stay_on_after_a_failed_update(self):
+        self.read.return_value = INFO | {"beep_on": True}
+        update = flow.EinkCanvasApiClient.return_value.update_settings = AsyncMock(return_value=False)
+        await self.flow.async_step_manual({"host": HOST})
+        result = await self.flow.async_step_buzzer({"action": "disable"})
+        self.assertEqual(result["step_id"], "buzzer")
+        self.assertEqual(result["errors"], {"base": "buzzer_update_failed"})
+        result = await self.flow.async_step_buzzer({"action": "keep_enabled"})
         self.assertEqual(result["data"]["mac_address"], MAC)
         update.assert_awaited_once_with({"beep_on": False})
 
@@ -208,11 +222,12 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         rename = AsyncMock(side_effect=[False, True])
         flow.EinkCanvasApiClient.return_value.update_settings = rename
         install_ripple = flow.EinkCanvasApiClient.return_value.async_install_default_ripple = AsyncMock()
+        ensure_awake = flow.EinkCanvasApiClient.return_value.async_ensure_awake = AsyncMock(return_value=True)
         self.read.return_value = INFO | {"sta_ssid": "Previous network"}
         retry = await self.flow.async_step_wifi(fields)
         self.assertEqual(retry["errors"], {"base": "wifi_join_failed"})
         rename.assert_not_awaited()
-        self.read.return_value = INFO | {"sta_ssid": "Test network", "screen_model": "EL285TW2"}
+        self.read.return_value = INFO | {"sta_ssid": "Test network", "screen_model": "EL285TW2", "beep_on": True}
         retry = await self.flow.async_step_wifi(fields)
         self.assertEqual(retry["errors"], {"base": "name_update_failed"})
         install_ripple.assert_not_awaited()
@@ -220,6 +235,11 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         result = await self.flow.async_step_wifi({"name": "Living Room", "ssid": "Test network"})
         self.wake.assert_not_awaited()
         rename.assert_awaited_with({"name": "Living Room"})
+        self.assertEqual(result["step_id"], "buzzer")
+        install_ripple.assert_not_awaited()
+        result = await self.flow.async_step_buzzer({"action": "keep_enabled"})
+        self.assertEqual(rename.await_count, 2)
+        ensure_awake.assert_awaited_once_with()
         install_ripple.assert_awaited_once_with("EL285TW2")
         self.assertEqual(result["title"], "Living Room")
         self.assertEqual(result["data"]["mac_address"], MAC)

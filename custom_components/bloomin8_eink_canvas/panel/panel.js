@@ -1,5 +1,4 @@
 import { LitElement, html, nothing } from "https://cdn.jsdelivr.net/npm/lit@3.3.1/+esm";
-import "https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.1.0/dist-cdn/components/button/button.js";
 
 const DOMAIN = "bloomin8_eink_canvas";
 const DIALOG_HISTORY_KEY = "bloomin8Dialog";
@@ -9,10 +8,6 @@ const DEFAULT_DURATION = 3 * SECONDS_PER_HOUR;
 const MAX_CROP_ZOOM = 4;
 const stylesheet = new URL("./panel.css", import.meta.url);
 stylesheet.search = new URL(import.meta.url).search;
-const theme = document.createElement("link");
-theme.rel = "stylesheet";
-theme.href = "https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.1.0/dist-cdn/styles/webawesome.css";
-document.head.append(theme);
 
 class Bloomin8LibraryPanel extends LitElement {
   static properties = {
@@ -60,7 +55,6 @@ class Bloomin8LibraryPanel extends LitElement {
   set hass(hass) {
     this._hass = hass;
     const dark = Boolean(hass.themes?.darkMode);
-    document.documentElement.classList.toggle("wa-dark", dark);
     this.toggleAttribute("dark", dark);
     this._updateNextTrack();
     this._initialize();
@@ -607,9 +601,9 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderAddFile(inputId) {
     return html`
       <input id=${inputId} type="file" accept="image/*" hidden @change=${this._chooseUpload}>
-      <wa-button size="small" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
-        <span class="plus" slot="start" aria-hidden="true">+</span>Add file
-      </wa-button>`;
+      <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
+        <span class="plus" aria-hidden="true">+</span>Add file
+      </button>`;
   }
 
   updated(changed) {
@@ -873,13 +867,16 @@ class Bloomin8LibraryPanel extends LitElement {
           }}>
         ` : preview.loading ? html`<p class="empty" role="status">Fetching photo…</p>` : html`
           <p class="empty">Preview unavailable.</p>
-          <wa-button size="small" appearance="outlined" @click=${this._retryPreview}>Retry preview</wa-button>`}
+          <button type="button" class="button-small" @click=${this._retryPreview}>Retry preview</button>`}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
-          <button type="button" class="delete-photo" ?disabled=${this._busy}
+          <button type="button" class="button-destructive" ?disabled=${this._busy}
             @click=${this._deletePreviewPhoto}>Delete photo</button>
-          <wa-button ?loading=${this._sendingPhoto} ?disabled=${(this._busy && !this._sendingPhoto) || preview.loading}
-            @click=${this._sendPhoto}>Send to canvas</wa-button>
+          <button type="button" class="button-primary" aria-busy=${Boolean(this._sendingPhoto)}
+            ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>
+            ${this._sendingPhoto ? html`<span class="spinner button-spinner" aria-hidden="true"></span>` : nothing}
+            Send to canvas
+          </button>
         </div>
         ${this._renderNotice()}
       </dialog>`;
@@ -948,7 +945,7 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
           <button ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
-          <wa-button ?disabled=${this._busy} @click=${this._upload}>Upload photo</wa-button>
+          <button type="button" class="button-primary" ?disabled=${this._busy} @click=${this._upload}>Upload photo</button>
         </div>
       </dialog>`;
   }
@@ -963,7 +960,7 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._dialogHeading("Add photos")}
         <div class="actions">
           ${this._pickerChanges.size ? html`
-            <wa-button size="small" ?disabled=${this._busy} @click=${this._applyPicker}>${action}</wa-button>
+            <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${this._applyPicker}>${action}</button>
           ` : html`
             <select aria-label="Filter by gallery" ?disabled=${this._busy}
               @change=${(e) => { this._pickerFilter = e.target.value; }}>
@@ -1021,7 +1018,7 @@ class Bloomin8LibraryPanel extends LitElement {
       <section>
         <div class="section-header">
           ${this._dialogHeading("Playlists")}
-          <wa-button size="small" ?disabled=${this._busy} @click=${() => this._editPlaylist()}>New playlist</wa-button>
+          <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${() => this._editPlaylist()}>New playlist</button>
         </div>
         ${this._playlists.length ? html`
           <div class="collections">
@@ -1040,15 +1037,15 @@ class Bloomin8LibraryPanel extends LitElement {
         <div class="section-header">
           ${this._dialogHeading(name)}
           <div class="actions">
-            <wa-button size="small" ?disabled=${this._busy}
-              @click=${() => this._play("show_playlist", { name }, "Playlist started.")}>Play</wa-button>
+            <button type="button" class="button-primary button-small" ?disabled=${this._busy}
+              @click=${() => this._play("show_playlist", { name }, "Playlist started.")}>Play</button>
             ${this._canAdvance ? html`
-              <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-                @click=${() => this._play("next", {}, "Advanced to the next image.")}>Next</wa-button>` : nothing}
-            <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-              @click=${() => this._editPlaylist(this._playlist, name)}>Edit</wa-button>
-            <wa-button size="small" appearance="plain" variant="danger" ?disabled=${this._busy}
-              @click=${this._deletePlaylist}>Delete playlist</wa-button>
+              <button type="button" class="button-small" ?disabled=${this._busy}
+                @click=${() => this._play("next", {}, "Advanced to the next image.")}>Next</button>` : nothing}
+            <button type="button" class="button-small" ?disabled=${this._busy}
+              @click=${() => this._editPlaylist(this._playlist, name)}>Edit</button>
+            <button type="button" class="button-small button-destructive" ?disabled=${this._busy}
+              @click=${this._deletePlaylist}>Delete playlist</button>
           </div>
         </div>
         ${this._renderImages(list, "playlist")}
@@ -1081,8 +1078,8 @@ class Bloomin8LibraryPanel extends LitElement {
             </div>
             <div class="section-header order-heading">
               <h3>Image order</h3>
-              <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-                @click=${this._addImages}>Add images</wa-button>
+              <button type="button" class="button-small" ?disabled=${this._busy}
+                @click=${this._addImages}>Add images</button>
             </div>
             ${draft.items.length ? html`<ol class="playlist-order">
               ${draft.items.map((item, index) => this._renderItem(item, index))}

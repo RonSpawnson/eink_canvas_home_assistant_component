@@ -46,6 +46,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Tap gallery photos to preview them before sending them to the canvas. Select photos in the playlist picker, then select Add. Edit photo durations in hours.
 - Preview uploads and choose how the photo fits the canvas. Keep the original framing for already-edited photos.
 - Drag and zoom to crop photos before uploading. Uploads open the photo preview with a temporary confirmation. The preview shows a spinner while sending and asks before deleting a photo.
+- The panel uses the shadcn/ui Neutral theme in light and dark mode.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.
@@ -69,7 +70,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Keep the reported IP address in the setup form if the frame fails to connect.
 - Wake offline frames automatically through a Home Assistant Bluetooth proxy. An existing frame without a saved Bluetooth address learns it from its next device-info update. Use the frame app to change its name.
 - Adjust image orientation, fill mode, and background color in the integration options. Existing image preferences carry over.
-- Turn off wake and sleep sounds during setup on newly added frames that support this setting.
+- Ask whether to turn off wake and sleep sounds during setup when the buzzer is on.
 - Install and select the default BLOOMIN8 ripple effect during Wi-Fi setup for new frames.
 
 ## [1.7.0] - 2026-07-29

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from typing import Any
 import voluptuous as vol
@@ -46,8 +45,6 @@ MANUAL_NETWORK = "__bloomin8_enter_wifi_network_manually__"  # Longer than a 32-
 CONF_DISCOVERED_DEVICE = "discovered_device"
 DISCOVERY_TIMEOUT = 10
 HTTP_READY_TIMEOUT = 10
-
-_LOGGER = logging.getLogger(__name__)
 
 _EXPECTED_MS_CODE = "ARPO"
 _EXPECTED_TYPE = "warptrek"
@@ -120,6 +117,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 8
 
     def __init__(self) -> None:
+        self._pending_buzzer: tuple[_DiscoveredCandidate, bool] | None = None
         self._wifi_networks: list[str] | None = None
         self._joined_host: str | None = None
         self._reported_ssid: str | None = None
@@ -312,7 +310,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _finish(
         self, frame: _DiscoveredCandidate, entry: config_entries.ConfigEntry | None = None,
-        *, wifi_provisioned: bool = False,
+        *, wifi_provisioned: bool = False, buzzer_action: str | None = None,
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
@@ -341,12 +339,38 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_update_reload_and_abort(
                 entry, unique_id=frame.bt_mac_norm, title=title, data_updates=data
             )
-        if frame.beep_on:
-            if not await EinkCanvasApiClient(self.hass, frame.host).update_settings({"beep_on": False}):
-                _LOGGER.warning("Could not turn off the beeper during setup for %s", title)
+        if frame.beep_on and buzzer_action is None:
+            self._pending_buzzer = (frame, wifi_provisioned)
+            return await self.async_step_buzzer()
+        if buzzer_action == "disable":
+            api = EinkCanvasApiClient(self.hass, frame.host, mac_address=frame.bt_mac_norm)
+            if not await api.update_settings({"beep_on": False}):
+                return self._show_buzzer_form({"base": "buzzer_update_failed"})
         if wifi_provisioned and frame.screen_model:
-            await EinkCanvasApiClient(self.hass, frame.host).async_install_default_ripple(frame.screen_model)
+            api = EinkCanvasApiClient(self.hass, frame.host, mac_address=frame.bt_mac_norm)
+            if buzzer_action == "keep_enabled":
+                await api.async_ensure_awake()
+            await api.async_install_default_ripple(frame.screen_model)
         return self.async_create_entry(title=title, data=data)
+
+    async def async_step_buzzer(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            return self._show_buzzer_form()
+        assert self._pending_buzzer is not None
+        frame, wifi_provisioned = self._pending_buzzer
+        return await self._finish(frame, wifi_provisioned=wifi_provisioned, buzzer_action=user_input["action"])
+
+    def _show_buzzer_form(self, errors: dict[str, str] | None = None) -> ConfigFlowResult:
+        return self.async_show_form(
+            step_id="buzzer",
+            data_schema=vol.Schema({
+                vol.Required("action"): selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=["disable", "keep_enabled"], translation_key="buzzer_action",
+                    mode=selector.SelectSelectorMode.LIST,
+                )),
+            }),
+            errors=errors,
+        )
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return await self._host_form("manual", user_input)

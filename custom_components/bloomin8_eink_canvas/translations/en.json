@@ -37,6 +37,13 @@
                     "password": "Network password"
                 }
             },
+            "buzzer": {
+                "title": "Wake and sleep sounds",
+                "description": "The buzzer sounds when the frame wakes up or goes to sleep. Do you want to turn it off?",
+                "data": {
+                    "action": "Buzzer"
+                }
+            },
             "recovery": {
                 "title": "Connect the frame to Wi-Fi",
                 "data": {
@@ -53,6 +60,7 @@
             "wrong_device": "This IP address belongs to a different frame.",
             "frame_unreachable": "Home Assistant connected to the frame over Bluetooth but could not reach it over Wi-Fi.",
             "wifi_join_failed": "Could not verify the frame on this Wi-Fi network. Check the credentials, proxy range, and network access from Home Assistant.",
+            "buzzer_update_failed": "Could not turn off the buzzer. Try again or keep it on to finish setup.",
             "name_update_failed": "The frame joined the network, but Home Assistant could not save its name. Try again."
         },
         "abort": {
@@ -100,6 +108,12 @@
         "discovered_device": {
             "options": {
                 "manual": "Enter IP address manually"
+            }
+        },
+        "buzzer_action": {
+            "options": {
+                "disable": "Turn off buzzer",
+                "keep_enabled": "Keep buzzer on"
             }
         },
         "recovery_action": {
