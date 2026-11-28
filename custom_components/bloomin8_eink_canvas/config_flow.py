@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from typing import Any
 import voluptuous as vol
@@ -46,6 +47,7 @@ CONF_DISCOVERED_DEVICE = "discovered_device"
 DISCOVERY_TIMEOUT = 10
 HTTP_READY_TIMEOUT = 10
 
+_LOGGER = logging.getLogger(__name__)
 
 _EXPECTED_MS_CODE = "ARPO"
 _EXPECTED_TYPE = "warptrek"
@@ -58,6 +60,7 @@ class _DiscoveredCandidate:
     sn: str
     bt_mac_norm: str
     ssid: str | None = None
+    beep_on: bool = False
 
 
 def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> bool:
@@ -90,7 +93,10 @@ async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | 
     sn = info.get("sn")
     if not mac or not isinstance(sn, str) or not sn.strip():
         return None
-    return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac, info.get("sta_ssid"))
+    return _DiscoveredCandidate(
+        host, info.get("name"), sn.strip(), mac, info.get("sta_ssid"),
+        beep_on=info.get("beep_on") is True,
+    )
 
 
 async def _read_frame_after_wake(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | None:
@@ -331,6 +337,9 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_update_reload_and_abort(
                 entry, unique_id=frame.bt_mac_norm, title=title, data_updates=data
             )
+        if frame.beep_on:
+            if not await EinkCanvasApiClient(self.hass, frame.host).update_settings({"beep_on": False}):
+                _LOGGER.warning("Could not turn off the beeper during setup for %s", title)
         return self.async_create_entry(title=title, data=data)
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

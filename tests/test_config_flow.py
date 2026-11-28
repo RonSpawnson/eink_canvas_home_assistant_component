@@ -67,6 +67,20 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.flow.async_set_unique_id.assert_awaited_once_with(MAC, raise_on_progress=False)
         self.wake.assert_not_awaited()
 
+    async def test_new_setup_turns_off_beeper(self):
+        self.read.return_value = INFO | {"beep_on": True}
+        update = flow.EinkCanvasApiClient.return_value.update_settings = AsyncMock(return_value=True)
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["data"]["mac_address"], MAC)
+        update.assert_awaited_once_with({"beep_on": False})
+
+    async def test_existing_frame_keeps_beeper_setting(self):
+        self.read.return_value = INFO | {"beep_on": True}
+        self.flow.async_set_unique_id.return_value = Mock()
+        result = await self.flow.async_step_manual({"host": HOST})
+        self.assertEqual(result["reason"], "already_configured")
+        flow.EinkCanvasApiClient.return_value.update_settings.assert_not_called()
+
     async def test_later_bluetooth_discovery_links_to_ip_entry(self):
         result = await self.flow.async_step_manual({"host": HOST})
         entry = Mock(
