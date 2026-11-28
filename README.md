@@ -6,6 +6,10 @@ This is a fork of the [official BLOOMIN8 integration](https://github.com/ARPOBOT
 
 ## Getting Started
 
+For the best experience, configure a Bluetooth proxy in Home Assistant within range of the frame. When the frame is asleep, Home Assistant wakes it over Bluetooth, then connects over Wi-Fi to upload the image. If the frame is already awake, Home Assistant can upload over Wi-Fi alone.
+
+To add a proxy, buy an official [Home Assistant Connect AUX-2](https://www.home-assistant.io/connect/aux-2/) or [build your own with ESPHome](https://esphome.io/projects/?type=bluetooth).
+
 ### 1. Connect the frame to Wi-Fi
 
 Use the BLOOMIN8 mobile app to connect the frame to your Wi-Fi network.
