@@ -2,6 +2,8 @@
 
 This is a fork of the [official BLOOMIN8 integration](https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component). We are updating the integration to follow Home Assistant development best practices and are working to contribute all of these improvements upstream.
 
+[See upstream progress](#upstream-progress) for the proposed changes and pull requests.
+
 ## Getting Started
 
 ### 1. Connect the frame to Wi-Fi
@@ -31,6 +33,47 @@ Home Assistant identifies the frame by its Bluetooth address, so changing its IP
 The device info panel shows the frame manufacturer, model family, firmware version, board model, and serial number when available. The media player shows the current image filename as its media title. Battery appears under Diagnostics.
 
 The media browser lists frame galleries alongside Home Assistant Media.
+
+## Upstream progress
+
+### Pull requests from this fork
+
+| Area | Change proposed for the official integration |
+| --- | --- |
+| Marketplace installation | Add a My Home Assistant button for the official repository. [#36][pr36] |
+| Setup and reconfiguration | Keep submitted values after a connection failure. [#35][pr35] |
+| Bluetooth discovery | Recognize frames whose proxy reports Device Information in Bluetooth service data. [#37][pr37] |
+| Bluetooth wake during setup | Retry the Wi-Fi connection while the frame wakes. A separate fix validates the manually entered Bluetooth address in the official setup form. [Wake retry #39][pr39] · [Address validation #38][pr38] |
+| Multi-frame controls | Send button presses, settings changes, and media commands to the selected frame. [#40][pr40] |
+| Entity categories | Put Sleep, Whistle, and Clear Screen under Configuration. Put Battery, Storage, and Current Image under Diagnostics. [#41][pr41] |
+
+### Further changes in the fork
+
+These changes are available in this fork. We plan to propose changes that affect existing automations separately so the fixes above can land independently.
+
+| Area | What changes for users |
+| --- | --- |
+| Setup and options | Pick a nearby frame from a Bluetooth scan. Home Assistant can read its IP over Bluetooth, or you can enter the IP manually. Setup reads the frame’s name and Bluetooth address. Image orientation, fill, and background color are integration options. |
+| Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. A separate community proposal uses the config entry ID. [Related PR #31][pr31] |
+| Bluetooth wake and presence | A Home Assistant proxy can wake a sleeping frame automatically. The Connectivity sensor uses Wi-Fi contact and can use Bluetooth sightings, including from a proxy added after IP setup. Another contributor has proposed a proxy wake fix upstream. [Related PR #30][pr30] |
+| Data handling and battery life | Entities share one device snapshot. Startup shows cached readings, then checks Wi-Fi in the background. Home Assistant refreshes after display actions and checks once after a scheduled image pull. Opening a dashboard leaves a sleeping frame asleep. |
+| Device information and diagnostics | The device page shows firmware and hardware details. Free storage is a numeric measurement in MB. The media player shows the current image as its title. These changes affect templates that read the old sensors or custom attributes. |
+| Controls and actions | Refresh Info can wake the frame. The media player offers Next during a playlist or gallery slideshow. Consolidating duplicate buttons and actions requires migration guidance for existing automations. |
+| Media browser | Open frame galleries directly from the browser root. The built-in gallery appears as **Default gallery**. |
+| Image uploads | Choose an image from Home Assistant media or attach a file in the upload action. Automations can still supply a URL. |
+
+The fork also includes the light and dark integration icons contributed by Frenck in [upstream PR #28][pr28].
+
+[pr28]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/28
+[pr30]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/30
+[pr31]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/31
+[pr35]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/35
+[pr36]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/36
+[pr37]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/37
+[pr38]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/38
+[pr39]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/39
+[pr40]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/40
+[pr41]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/41
 
 ## BLOOMIN8 actions
 
