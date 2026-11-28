@@ -261,6 +261,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         coordinator.cached_playlists.return_value = [{"name": "Family"}]
         coordinator.cached_playlist.return_value = {"list": [{"name": photo}]}
         library = Mock(synced=False, galleries={})
+        library.gallery_title.return_value = "Default gallery"
         library.image.return_value = {}
 
         async def load_index(**_kwargs):

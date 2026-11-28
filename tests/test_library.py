@@ -68,6 +68,23 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertEqual(await restored.async_refresh(), 0)
         self.api.get_image_bytes.assert_not_awaited()
 
+    async def test_gallery_display_name_keeps_paths_and_survives_restart(self):
+        path = "/gallerys/default/photo.jpg"
+        self.cache.galleries = {"default": {"photo.jpg": {"preview": "cached"}}, "Travel": {}}
+        self.assertEqual(self.cache.gallery_title("default"), "Default gallery")
+        self.assertTrue(await self.cache.async_rename_gallery("default", "Favorites"))
+        self.assertEqual(self.cache.image(path), {"preview": "cached"})
+        with self.assertRaisesRegex(HomeAssistantError, "already uses that name"):
+            await self.cache.async_rename_gallery("Travel", "favorites")
+
+        self.store.async_load.return_value = deepcopy(self.store.async_save.await_args.args[0])
+        restored = library.FrameLibrary(self.hass, self.api, "frame")
+        await restored.async_load()
+        self.assertEqual(restored.gallery_title("default"), "Favorites")
+        self.assertEqual(restored.gallery_title("Travel"), "Travel")
+        self.assertEqual(restored.image(path), {"preview": "cached"})
+        self.assertEqual(self.api.mock_calls, [])
+
     async def test_incomplete_refresh_preserves_cached_gallery(self):
         self.cache.galleries = {"default": {"saved.jpg": {}}}
         self.api.get_galleries.return_value = [{"name": "default"}]

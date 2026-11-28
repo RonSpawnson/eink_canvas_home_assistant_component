@@ -85,7 +85,9 @@ The official BLOOMIN8 mobile app manages its galleries and playlists in the clou
 
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
 
-Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. Open **Playlists** to manage playback and reorder images. Open **Galleries** to create galleries, upload photos, or delete files. The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit, SortableJS, and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
+Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. On desktop, all playlists sit beside the photo grid. On mobile, playlists sit in one scrollable row above the photos, and **View all** opens the full-screen Playlists page. Select a playlist to manage playback and reorder images. Use **All galleries** to filter the photos or select **Manage galleries…** to rename or delete a gallery. A rename changes the display name in Home Assistant and keeps the frame's file paths. Use **Add file** to upload photos or the **Create gallery** action to create a gallery.
+
+The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit, SortableJS, and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
 
 The first time you open a frame in the media browser or panel, Home Assistant syncs its library if the frame is reachable. The media browser downloads previews in the background. Both views browse the saved library. **Refresh library** and **Retry preview** can wake the frame. Syncs reuse saved previews and download previews for new, changed, or missing files.
 

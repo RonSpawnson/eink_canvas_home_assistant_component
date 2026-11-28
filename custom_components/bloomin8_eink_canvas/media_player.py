@@ -51,10 +51,6 @@ _LOGGER = logging.getLogger(__name__)
 _CAMERA_MEDIA_PREFIX = "media-source://camera/"
 
 
-def _gallery_title(name: str) -> str:
-    return "Default gallery" if name == "default" else name
-
-
 def _playlist_media(name: str, children: list[BrowseMedia] | None = None) -> BrowseMedia:
     return BrowseMedia(
         title=name,
@@ -637,7 +633,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         names = library.galleries if library is not None else ()
         children = [
             BrowseMedia(
-                title=_gallery_title(name),
+                title=library.gallery_title(name),
                 media_class=MediaClass.DIRECTORY,
                 media_content_type="directory",
                 media_content_id=f"gallery:{name}",
@@ -676,7 +672,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             self._browse_frame_image(f"/gallerys/{gallery_name}/{name}", name) for name in names
         ]
         return BrowseMedia(
-            title=_gallery_title(gallery_name),
+            title=library.gallery_title(gallery_name) if library is not None else gallery_name,
             media_class=MediaClass.DIRECTORY,
             media_content_type="directory",
             media_content_id=f"gallery:{gallery_name}",

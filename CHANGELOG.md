@@ -37,10 +37,11 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Manage frame galleries, upload images, and edit and reorder playlists from the BLOOMIN8 sidebar panel.
 - Browse cached photo previews and playlists while the frame sleeps. Use Refresh library to fetch changes from the frame.
 - The media browser builds the library cache on first open and downloads previews in the background. Later browsing reads the saved library.
-- Open frames, galleries, and playlists on separate pages. Select photos for deletion from the gallery actions menu. New playlist photos default to three hours.
+- Select a gallery in the Library to filter photos or select photos for deletion from Library actions. New playlist photos default to three hours.
 - The panel syncs a frame's library on first open and shows a full-screen progress view during sync.
 - Open a frame's Library to see playlist covers and photos. Select the frame name in the toolbar to switch frames.
-- Galleries and playlists open full-screen on mobile and in dialogs on desktop. Use Back or Close to return to the Library.
+- The Library shows Photos and all Playlists side by side on desktop. On mobile, Playlists scroll in one row above Photos, and View all opens a full-screen page.
+- Use Manage galleries to rename a gallery in Home Assistant or delete it from the frame.
 - Add photos from the Library toolbar. Open Library actions to refresh the library.
 - The panel retries missing photo previews. Use your browser or phone Back action to leave a dialog.
 - Tap gallery photos to preview them before sending them to the canvas. Select photos in the playlist picker, then select Add. Edit photo durations in hours.
@@ -48,7 +49,8 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Drag and zoom to crop photos before uploading. Uploads open the photo preview with a temporary confirmation. The preview shows a spinner while sending and asks before deleting a photo.
 - The panel uses the shadcn/ui Neutral theme and Geist typography in light and dark mode. The Library has compact toolbar controls and rounded photo tiles.
 - Reorder playlist photos in a square grid and set one duration in hours. Select multiple photos to remove from a playlist.
-- Show the frame's battery level in the toolbar. The photo preview shows progress and stays open until deletion finishes.
+- Show the battery percentage next to the frame name. Buttons use the same styles in the Library and its dialogs.
+- Click outside an idle photo preview to close it. The preview stays open while sending or deleting a photo.
 - Initial library sync and automatic preview retry use an already reachable frame. Refresh library and Retry preview can wake it.
 
 ### Device information

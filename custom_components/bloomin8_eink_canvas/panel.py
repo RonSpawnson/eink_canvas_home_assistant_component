@@ -193,7 +193,9 @@ async def _ws_galleries(
     entry_id = msg["entry_id"]
     library = _library(_frame(hass, entry_id))
     if "name" not in msg and not msg.get("all_images"):
-        connection.send_result(msg["id"], [{"name": name} for name in library.galleries])
+        connection.send_result(msg["id"], [
+            {"name": name, "label": library.gallery_title(name)} for name in library.galleries
+        ])
         return
 
     galleries = library.galleries if msg.get("all_images") else [msg["name"]]
@@ -303,6 +305,11 @@ async def _ws_preview(
                 vol.Required("name"): _GALLERY,
             },
             {
+                vol.Required("operation"): "rename_gallery",
+                vol.Required("name"): _GALLERY,
+                vol.Required("label"): _NAME,
+            },
+            {
                 vol.Required("operation"): vol.In(("show_image", "delete_image")),
                 vol.Required("path"): _IMAGE_PATH,
             },
@@ -330,6 +337,8 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             success = await _library(runtime).async_create_gallery(update["name"])
         case "delete_gallery":
             success = await _library(runtime).async_delete_gallery(update["name"])
+        case "rename_gallery":
+            success = await _library(runtime).async_rename_gallery(update["name"], update["label"])
         case "delete_image":
             result = await _library(runtime).async_delete_images([update["path"]])
             success = not result["failed"]
@@ -352,6 +361,8 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
     if not success:
         if operation == "next":
             raise HomeAssistantError("The frame could not advance to the next image.")
+        if operation == "rename_gallery":
+            raise HomeAssistantError("This gallery is no longer in the library.")
         raise HomeAssistantError(f"The frame could not {operation.replace('_', ' ')}.")
     if operation in ("show_image", "show_playlist", "next"):
         await runtime.coordinator.async_request_refresh()

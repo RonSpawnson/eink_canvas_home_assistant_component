@@ -7,6 +7,7 @@ const NEXT_TRACK = 32;
 const SECONDS_PER_HOUR = 60 * 60;
 const DEFAULT_DURATION = 3 * SECONDS_PER_HOUR;
 const MAX_CROP_ZOOM = 4;
+const MANAGE_GALLERIES = "/manage";
 const stylesheet = new URL("./panel.css", import.meta.url);
 stylesheet.search = new URL(import.meta.url).search;
 document.fonts.add(new FontFace(
@@ -26,7 +27,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _section: { state: true },
     _galleries: { state: true },
     _gallery: { state: true },
-    _images: { state: true },
+    _managedGallery: { state: true },
     _libraryImages: { state: true },
     _previewImage: { state: true },
     _sendingPhoto: { state: true },
@@ -51,7 +52,6 @@ class Bloomin8LibraryPanel extends LitElement {
     super();
     this._frames = [];
     this._galleries = [];
-    this._images = [];
     this._libraryImages = [];
     this._playlists = [];
     this._selectedImages = new Set();
@@ -146,7 +146,11 @@ class Bloomin8LibraryPanel extends LitElement {
     this._playlists = [];
     this._libraryImages = [];
     this._playlist = undefined;
-    this._closeGallery();
+    this._gallery = undefined;
+    this._managedGallery = undefined;
+    this._previewImage = undefined;
+    this._closeUpload();
+    this._cancelDeleteImages();
     this._closeDraft();
     if (this._frames.find((frame) => frame.id === id)?.library_synced === false) {
       await this._syncLibrary(true);
@@ -172,60 +176,66 @@ class Bloomin8LibraryPanel extends LitElement {
     } else if (this._playlistRemoval) {
       this._playlistRemoval = undefined;
     } else if (this._draft) {
-      if (!this._dirty || window.confirm("Discard unsaved playlist changes?")) this._closeDraft();
-    } else if (this._gallery) {
-      this._closeGallery();
+      if (this._dirty && !window.confirm("Discard unsaved playlist changes?")) return;
+      this._closeDraft();
+      if (this._playlist || this._section !== "playlist") return;
+      this._backFromSection();
     } else if (this._playlist && this._section === "playlists") {
       this._playlist = undefined;
     } else {
       this.renderRoot.querySelector(".library-dialog").close();
+      const managingGalleries = this._section === "manage-galleries";
       this._section = undefined;
       this._playlist = undefined;
+      if (managingGalleries) return;
       this._run(() => Promise.all([this._loadPlaylists(), this._loadAllPhotos()]));
     }
   }
 
-  _closeGallery() {
-    this._gallery = undefined;
-    this._images = [];
-    this._previewImage = undefined;
-    this._closeUpload();
+  _cancelDeleteImages() {
     this._deleting = false;
     this._selectedImages = new Set();
   }
 
   async _loadGalleries() {
-    const galleries = await this._call("galleries");
-    this._galleries = galleries.map(({ name }) => name);
+    this._galleries = await this._call("galleries");
+    if (!this._galleries.some(({ name }) => name === this._gallery)) {
+      this._gallery = undefined;
+      this._cancelDeleteImages();
+    }
   }
 
-  async _openGallery(gallery) {
-    const { images } = await this._call("galleries", { name: gallery });
-    this._closeGallery();
-    this._gallery = gallery;
-    this._images = images;
+  _setGalleryFilter(event) {
+    const name = event.currentTarget.value;
+    if (name === MANAGE_GALLERIES) {
+      event.currentTarget.value = this._gallery ?? "";
+      this._managedGallery = this._gallery ?? this._galleries[0]?.name;
+      this._section = "manage-galleries";
+      return;
+    }
+    this._gallery = name || undefined;
+    this._cancelDeleteImages();
   }
 
-  _createGallery(event) {
+  _renameGallery(event) {
     event.preventDefault();
-    const name = new FormData(event.currentTarget).get("name").trim();
-    if (!name) return;
-    const form = event.currentTarget;
+    const label = new FormData(event.currentTarget).get("label").trim();
+    if (!label) return;
     this._run(async () => {
-      await this._update("create_gallery", { name });
-      form.reset();
+      await this._update("rename_gallery", { name: this._managedGallery, label });
       await this._loadGalleries();
-      this._notice = "Gallery created.";
+      this._notice = "Gallery renamed.";
     });
   }
 
   _deleteGallery() {
-    const name = this._gallery;
-    if (!window.confirm(`Delete “${name}” and all its image files?`)) return;
+    const { name, label = name } = this._galleries.find(({ name }) => name === this._managedGallery);
+    if (!window.confirm(`Delete “${label}” and all its image files?`)) return;
     this._run(async () => {
       await this._update("delete_gallery", { name });
-      this._closeGallery();
       await this._loadGalleries();
+      this._managedGallery = this._galleries[0]?.name;
+      await Promise.all([this._loadAllPhotos(), this._loadPlaylists()]);
       this._notice = "Gallery deleted.";
     });
   }
@@ -236,7 +246,7 @@ class Bloomin8LibraryPanel extends LitElement {
     input.value = "";
     if (!file?.size) return;
     this._error = "";
-    const gallery = this._gallery ?? (this._galleries.includes("default") ? "default" : this._galleries[0] ?? "default");
+    const gallery = this._gallery ?? (this._galleries.find(({ name }) => name === "default") ?? this._galleries[0])?.name ?? "default";
     this._uploadDraft = {
       file, gallery, url: URL.createObjectURL(file), framing: "default",
       crop: { x: 0.5, y: 0.5, zoom: 1 },
@@ -313,7 +323,6 @@ class Bloomin8LibraryPanel extends LitElement {
       if (!response.ok) throw new Error(await response.text() || "The upload failed.");
       const image = await response.json();
       this._libraryImages = [...this._libraryImages.filter(({ path }) => path !== image.path), image];
-      if (this._gallery) this._images = [...this._images.filter(({ path }) => path !== image.path), image];
       this._notice = "Image uploaded.";
       await this._previewPhoto(image);
       dialog.close();
@@ -334,7 +343,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._run(async () => {
       const { deleted, failed } = await this._update("delete_images", { paths });
       const removed = new Set(deleted);
-      this._images = this._images.filter(({ path }) => !removed.has(path));
+      this._libraryImages = this._libraryImages.filter(({ path }) => !removed.has(path));
       this._selectedImages = new Set(failed);
       this._deleting = Boolean(failed.length);
       if (deleted.length) this._notice = deleted.length === 1 ? "Image deleted." : `${deleted.length} images deleted.`;
@@ -403,7 +412,7 @@ class Bloomin8LibraryPanel extends LitElement {
   async _loadAllPhotos() {
     const { images } = await this._call("galleries", { all_images: true });
     this._libraryImages = images;
-    if (!this._galleries.includes(this._pickerFilter)) this._pickerFilter = "";
+    if (!this._galleries.some(({ name }) => name === this._pickerFilter)) this._pickerFilter = "";
   }
 
   _pickPhoto(image, checked) {
@@ -551,13 +560,24 @@ class Bloomin8LibraryPanel extends LitElement {
       this._deletingPreview = true;
       try {
         await this._update("delete_image", { path });
-        this._images = this._images.filter((photo) => photo.path !== path);
         this._libraryImages = this._libraryImages.filter((photo) => photo.path !== path);
         dialog.close();
       } finally {
         this._deletingPreview = false;
       }
     });
+  }
+
+  get _photoBusy() {
+    return this._sendingPhoto || this._deletingPreview;
+  }
+
+  _closePhotoFromBackdrop(event) {
+    const startedOutside = this._photoBackdropStart;
+    this._photoBackdropStart = false;
+    if (startedOutside && event.target === event.currentTarget && !this._photoBusy) {
+      event.currentTarget.close();
+    }
   }
 
   async _retryPreview(wake) {
@@ -576,7 +596,6 @@ class Bloomin8LibraryPanel extends LitElement {
       }
       refreshed.thumbnail = url.href;
       this._previewImage = { ...refreshed, retried: true };
-      this._images = this._images.map((photo) => photo.path === image.path ? refreshed : photo);
       this._libraryImages = this._libraryImages.map((photo) => photo.path === image.path ? refreshed : photo);
     } catch {
       if (this._previewImage === pending) this._previewImage = { ...image, thumbnail: null };
@@ -622,18 +641,16 @@ class Bloomin8LibraryPanel extends LitElement {
     const battery = Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null;
     return html`
       <details class="overflow frame-menu" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
-        <summary>
-          <span class="frame-label">
-            <span class="frame-name">${frame.name}</span>
-            ${battery !== null ? html`<span class="frame-battery" aria-label=${`Battery ${battery}%`}>
-              <span class="battery-icon" aria-hidden="true"></span>${battery}%
-            </span>` : nothing}
-          </span>
-          <span class="frame-chevron" aria-hidden="true"></span>
+        <summary class="button frame-trigger">
+          <span class="frame-name">${frame.name}</span>
+          ${battery !== null ? html`<span class="frame-battery" aria-label=${`Battery ${battery}%`}>
+            <span class="battery-icon" aria-hidden="true"></span>${battery}%
+          </span>` : nothing}
+          <span class="dropdown-chevron" aria-hidden="true"></span>
         </summary>
         <div class="overflow-items">
           ${this._frames.length === 1 ? html`<em>No other canvases</em>` : this._frames.map(({ id, name }) => html`
-            <button aria-current=${id === this._frameId ? "true" : nothing} ?disabled=${this._busy}
+            <button type="button" class="button button-ghost" aria-current=${id === this._frameId ? "true" : nothing} ?disabled=${this._busy}
               @click=${(event) => {
                 const menu = event.currentTarget.closest("details");
                 menu.querySelector("summary").focus();
@@ -659,7 +676,7 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderAddFile(inputId) {
     return html`
       <input id=${inputId} type="file" accept="image/*" hidden @change=${this._chooseUpload}>
-      <button type="button" class="button-primary add-file" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
+      <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
         <span class="plus" aria-hidden="true"></span>Add file
       </button>`;
   }
@@ -714,7 +731,7 @@ class Bloomin8LibraryPanel extends LitElement {
     if (!returning) {
       const photo = this.renderRoot.querySelector(".photo-dialog[open]");
       if (photo) {
-        if (!this._deletingPreview && (!this._busy || !photo.classList.contains("upload-preview"))) photo.close();
+        if (photo.classList.contains("photo-preview") ? !this._photoBusy : !this._busy) photo.close();
       } else if (this._section) {
         this._backFromSection();
       }
@@ -723,11 +740,11 @@ class Bloomin8LibraryPanel extends LitElement {
   };
 
   _dialogHeading(title) {
-    const back = this._gallery || this._draft || (this._playlist && this._section === "playlists");
+    const back = this._draft || (this._playlist && this._section === "playlists");
     const label = back ? "Back" : "Close";
     return html`
       <div class="dialog-heading">
-        <button class="dialog-back" type="button" aria-label=${label} title=${label}
+        <button class="button button-icon" type="button" aria-label=${label} title=${label}
           ?disabled=${this._busy} @click=${this._backFromSection}>${back ? "←" : "×"}</button>
         <h2 id="library-dialog-title" tabindex="-1">${title}</h2>
       </div>`;
@@ -746,8 +763,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _renderSectionDialog() {
-    const view = this._adding ? "picker" : this._draft ? "editor" : this._gallery ? "gallery"
-      : this._playlist ? "playlist" : this._section === "galleries" ? "galleries" : "playlists";
+    const view = this._adding ? "picker" : this._draft ? "editor" : this._playlist ? "playlist" : this._section;
     return html`
       <dialog class="library-dialog" data-view=${view} aria-labelledby="library-dialog-title"
         aria-busy=${Boolean(this._busy)} @cancel=${(event) => {
@@ -770,7 +786,7 @@ class Bloomin8LibraryPanel extends LitElement {
       </main>` : html`
       ${this.narrow || this._frameId ? html`
         <header class="library-toolbar">
-          <button class="menu" aria-label="Open sidebar" ?hidden=${!this.narrow}
+          <button class="button button-icon button-ghost" aria-label="Open sidebar" ?hidden=${!this.narrow}
             @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>
             <span class="menu-icon" aria-hidden="true"></span>
           </button>
@@ -779,14 +795,20 @@ class Bloomin8LibraryPanel extends LitElement {
             <div class="actions library-actions">
               ${this._renderAddFile("library-file")}
               <details class="overflow" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
-                <summary class="library-overflow" aria-label="Library actions" title="Library actions">
+                <summary class="button button-icon" aria-label="Library actions" title="Library actions">
                   <span class="more-icon" aria-hidden="true"></span>
                 </summary>
                 <div class="overflow-items">
-                  <button ?disabled=${this._busy} @click=${(event) => {
+                  <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;
                     this._refresh();
                   }}>Refresh library</button>
+                  ${this._gallery ? html`
+                    <button type="button" class="button button-ghost" ?disabled=${this._busy || this._deleting}
+                      @click=${(event) => {
+                        event.currentTarget.closest("details").open = false;
+                        this._deleting = true;
+                      }}>Delete photos…</button>` : nothing}
                 </div>
               </details>
             </div>` : nothing}
@@ -808,107 +830,98 @@ class Bloomin8LibraryPanel extends LitElement {
       ${this._frames.length ? html`
         <div class="collections">
           ${this._frames.map(({ id, name }) => html`
-            <button class=${id === this._lastFrame ? "recent" : ""}
+            <button type="button" class=${id === this._lastFrame ? "button recent" : "button"}
               @click=${() => this._run(() => this._selectFrame(id))}>${name}<span aria-hidden="true">›</span></button>`)}
         </div>` : html`<p class="empty">No BLOOMIN8 frames are configured.</p>`}`;
   }
 
   _renderSection() {
-    if (this._section === "galleries") return this._gallery ? this._renderGallery() : this._renderGalleries();
+    if (this._section === "manage-galleries") return this._renderGalleryManager();
     if (this._adding) return this._renderPicker();
     if (this._draft) return this._renderEditor();
     return this._playlist ? this._renderPlaylist() : this._renderPlaylists();
   }
 
   _renderLibrary() {
+    const photos = this._gallery
+      ? this._libraryImages.filter(({ path }) => path.startsWith(`/gallerys/${this._gallery}/`))
+      : this._libraryImages;
     return html`
-      <h3>
-        <button class="library-link library-playlists-link"
-          ?disabled=${this._busy} @click=${() => this._openSection("playlists")}>
-          Playlists<span class="library-chevron" aria-hidden="true"></span>
-        </button>
-      </h3>
-      ${this._playlists.length ? html`
-        <div class="playlist-covers">
-          ${this._playlists.map((playlist) => html`
-            <button class="playlist-cover" ?disabled=${this._busy} @click=${() => this._openPlaylist(playlist.name)}>
-              <span class="thumbnail">
-                <span class="playlist-placeholder" aria-hidden="true">♫</span>
-                ${this._thumbnail(playlist)}
-              </span>
-              <span class="playlist-label">${playlist.name}</span>
-            </button>`)}
-        </div>` : this._busy ? nothing : html`<p class="empty">No playlists on this frame.</p>`}
-      <div class="library-photos">
-        <div class="section-header">
-          <h3>Photos</h3>
-          <button class="library-link" ?disabled=${this._busy} @click=${() => this._openSection("galleries")}>
-            Galleries<span class="library-chevron" aria-hidden="true"></span>
-          </button>
+      <div class="library-layout">
+        <div class="library-playlists">
+          <div class="library-section-header">
+            <h3>Playlists</h3>
+            <button type="button" class="button button-ghost all-playlists" aria-label="View all playlists"
+              ?disabled=${this._busy} @click=${() => this._openSection("playlists")}>
+              View all<span class="library-chevron" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="button new-playlist" ?disabled=${this._busy}
+              @click=${() => {
+                this._openSection("playlist");
+                this._editPlaylist();
+              }}>
+              <span class="plus" aria-hidden="true"></span>New playlist
+            </button>
+          </div>
+          ${this._playlists.length ? html`
+            <div class="playlist-covers">
+              ${this._playlists.map((playlist) => html`
+                <button type="button" class="button button-media playlist-cover" ?disabled=${this._busy}
+                  @click=${() => this._openPlaylist(playlist.name)}>
+                  <span class="thumbnail">
+                    <span class="playlist-placeholder" aria-hidden="true">♫</span>
+                    ${this._thumbnail(playlist)}
+                  </span>
+                  <span class="playlist-label">${playlist.name}</span>
+                </button>`)}
+            </div>` : this._busy ? nothing : html`<p class="empty">No playlists on this frame.</p>`}
         </div>
-        ${this._busy && !this._libraryImages.length ? nothing : this._renderImages(this._libraryImages, "gallery")}
+        <div class="library-photos">
+          <div class="library-section-header">
+            <h3>Photos</h3>
+            ${this._deleting ? html`
+              <div class="actions">
+                <button type="button" class="button" ?disabled=${this._busy} @click=${this._cancelDeleteImages}>Cancel</button>
+                <button type="button" class="button button-destructive" ?disabled=${this._busy || !this._selectedImages.size}
+                  @click=${this._deleteImages}>Delete selected</button>
+              </div>` : html`
+              <div class="gallery-filter">
+                <select aria-label="Gallery filter" ?disabled=${this._busy} @change=${this._setGalleryFilter}>
+                  <option value="" .selected=${!this._gallery}>All galleries</option>
+                  ${this._galleries.map(({ name, label = name }) => html`
+                    <option value=${name} .selected=${name === this._gallery}>${label}</option>`)}
+                  <option value=${MANAGE_GALLERIES}>Manage galleries…</option>
+                </select>
+                <span class="dropdown-chevron" aria-hidden="true"></span>
+              </div>`}
+          </div>
+          ${this._busy && !this._libraryImages.length ? nothing : this._renderImages(photos, this._deleting ? "delete" : "gallery")}
+        </div>
       </div>`;
   }
 
-  _renderGalleries() {
+  _renderGalleryManager() {
+    const gallery = this._galleries.find(({ name }) => name === this._managedGallery);
     return html`
       <section>
-        ${this._dialogHeading("Galleries")}
-        ${this._galleries.length ? html`
-          <div class="collections">
-            ${this._galleries.map((name) => html`
-              <button ?disabled=${this._busy} @click=${() => this._run(() => this._openGallery(name))}>
-                ${name}<span aria-hidden="true">›</span>
-              </button>`)}
-          </div>` : html`<p class="empty">Close this view and refresh the library to load galleries from the frame.</p>`}
-        <form class="create" @submit=${this._createGallery}>
-          <label for="gallery-name">Gallery name</label>
-          <input id="gallery-name" name="name" required ?disabled=${this._busy}>
-          <button type="submit" ?disabled=${this._busy}>Create gallery</button>
-        </form>
-      </section>`;
-  }
-
-  _renderGallery() {
-    return html`
-      <section>
-        <div class="section-header">
-          ${this._dialogHeading(this._gallery)}
-          ${this._deleting ? html`
+        ${this._dialogHeading("Manage galleries")}
+        ${gallery ? html`
+          <label class="gallery-field">Gallery
+            <select ?disabled=${this._busy} @change=${(event) => { this._managedGallery = event.target.value; }}>
+              ${this._galleries.map(({ name, label = name }) => html`
+                <option value=${name} .selected=${name === gallery.name}>${label}</option>`)}
+            </select>
+          </label>
+          <form class="manage-gallery-form" @submit=${this._renameGallery}>
+            <label class="gallery-field">Name in Home Assistant
+              <input name="label" .value=${gallery.label ?? gallery.name} required ?disabled=${this._busy}>
+            </label>
             <div class="actions">
-              <button ?disabled=${this._busy} @click=${() => {
-                this._deleting = false;
-                this._selectedImages = new Set();
-              }}>Cancel</button>
-              <button class="danger" ?disabled=${this._busy || !this._selectedImages.size} @click=${this._deleteImages}>
-                Delete selected${this._selectedImages.size ? ` (${this._selectedImages.size})` : ""}
-              </button>
-            </div>` : html`
-            <div class="actions">
-              ${this._renderAddFile("gallery-file")}
-              <details class="overflow">
-                <summary aria-label="Gallery actions" title="Gallery actions">⋯</summary>
-                <div class="overflow-items">
-                  <button ?disabled=${this._busy || !this._images.length} @click=${(e) => {
-                    e.currentTarget.closest("details").open = false;
-                    this._deleting = true;
-                  }}>Delete files…</button>
-                  <button class="trash" aria-label="Delete gallery" title="Delete gallery" ?disabled=${this._busy}
-                    @click=${(e) => {
-                      e.currentTarget.closest("details").open = false;
-                      this._deleteGallery();
-                    }}>
-                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
-                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/>
-                    </svg>
-                  </button>
-                </div>
-              </details>
-            </div>`}
-        </div>
-        ${this._deleting ? html`<p class="message">Select the photos you want to delete.</p>` : nothing}
-        ${this._renderImages(this._images, this._deleting ? "delete" : "gallery")}
+              <button type="button" class="button button-destructive" ?disabled=${this._busy}
+                @click=${this._deleteGallery}>Delete gallery</button>
+              <button type="submit" class="button button-primary" ?disabled=${this._busy}>Rename</button>
+            </div>
+          </form>` : html`<p class="empty">No galleries.</p>`}
       </section>`;
   }
 
@@ -916,12 +929,19 @@ class Bloomin8LibraryPanel extends LitElement {
     const preview = this._previewImage;
     return html`
       <dialog class="photo-dialog photo-preview" aria-label="Photo preview"
-        @close=${() => { this._previewImage = undefined; }}
-        @cancel=${(event) => { if (this._deletingPreview) event.preventDefault(); }}>
+        @close=${() => { this._photoBackdropStart = false; this._previewImage = undefined; }}
+        @cancel=${(event) => { if (this._photoBusy) event.preventDefault(); }}
+        @pointerdown=${(event) => {
+          this._photoBackdropStart = event.button === 0 && event.isPrimary
+            && event.target === event.currentTarget && !this._photoBusy;
+        }}
+        @pointercancel=${() => { this._photoBackdropStart = false; }}
+        @click=${this._closePhotoFromBackdrop}>
         <div class="section-header">
           <h2>Photo preview</h2>
           ${this._deletingPreview ? nothing : html`
-            <button aria-label="Close preview" @click=${(event) => event.currentTarget.closest("dialog").close()}>×</button>`}
+            <button type="button" class="button button-icon" aria-label="Close preview" ?disabled=${this._photoBusy}
+              @click=${(event) => event.currentTarget.closest("dialog").close()}>×</button>`}
         </div>
         ${preview.thumbnail ? html`
           <img src=${preview.thumbnail} alt="Selected photo" @error=${() => {
@@ -932,15 +952,15 @@ class Bloomin8LibraryPanel extends LitElement {
         ` : preview.loading ? html`<p class="empty" role="status">Fetching photo…</p>` : html`
           <p class="empty">Preview unavailable.</p>
           ${this._deletingPreview ? nothing : html`
-            <button type="button" class="button-small" @click=${() => this._retryPreview(true)}>Retry preview</button>`}`}
+            <button type="button" class="button" @click=${() => this._retryPreview(true)}>Retry preview</button>`}`}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         ${this._deletingPreview ? html`
           <div class="photo-delete-progress" role="status">
             <span class="spinner button-spinner" aria-hidden="true"></span>Deleting…
           </div>` : html`<div class="actions">
-          <button type="button" class="button-destructive" ?disabled=${this._busy}
+          <button type="button" class="button button-destructive" ?disabled=${this._busy}
             @click=${this._deletePreviewPhoto}>Delete photo</button>
-          <button type="button" class="button-primary" aria-busy=${Boolean(this._sendingPhoto)}
+          <button type="button" class="button button-primary" aria-busy=${Boolean(this._sendingPhoto)}
             ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>
             ${this._sendingPhoto ? html`<span class="spinner button-spinner" aria-hidden="true"></span>` : nothing}
             Send to canvas
@@ -957,7 +977,7 @@ class Bloomin8LibraryPanel extends LitElement {
     };
     const landscape = screen.orientation === "landscape";
     const ratio = landscape ? screen.height / screen.width : screen.width / screen.height;
-    const galleries = this._galleries.length ? this._galleries : [draft.gallery];
+    const galleries = this._galleries.length ? this._galleries : [{ name: draft.gallery }];
     const fit = draft.framing === "cover" || (draft.framing === "default" &&
       (screen.fill_mode === "cover" || (screen.fill_mode === "auto" && (draft.aspect > 1) === landscape)))
       ? "cover" : "contain";
@@ -978,8 +998,8 @@ class Bloomin8LibraryPanel extends LitElement {
             <label for="upload-gallery">Gallery</label>
             <select id="upload-gallery" ?disabled=${this._busy}
               @change=${(event) => { this._uploadDraft = { ...draft, gallery: event.target.value }; }}>
-              ${galleries.map((name) => html`
-                <option value=${name} .selected=${name === draft.gallery}>${name === "default" ? "Default gallery" : name}</option>`)}
+              ${galleries.map(({ name, label = name }) => html`
+                <option value=${name} .selected=${name === draft.gallery}>${label}</option>`)}
             </select>
           </div>` : nothing}
         <label class="upload-field">
@@ -1012,8 +1032,8 @@ class Bloomin8LibraryPanel extends LitElement {
         ${draft.previewFailed ? html`<p class="message">Preview unavailable for this file.</p>` : nothing}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
-          <button ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
-          <button type="button" class="button-primary" ?disabled=${this._busy} @click=${this._upload}>Upload photo</button>
+          <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
+          <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${this._upload}>Upload photo</button>
         </div>
       </dialog>`;
   }
@@ -1027,13 +1047,13 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._dialogHeading("Add photos")}
         <div class="actions">
           ${this._pickerChanges.size ? html`
-            <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${this._applyPicker}>Add</button>
+            <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${this._applyPicker}>Add</button>
           ` : html`
             <select aria-label="Filter by gallery" ?disabled=${this._busy}
               @change=${(e) => { this._pickerFilter = e.target.value; }}>
               <option value="" .selected=${!this._pickerFilter}>All galleries</option>
-              ${this._galleries.map((name) => html`
-                <option value=${name} .selected=${name === this._pickerFilter}>${name}</option>`)}
+              ${this._galleries.map(({ name, label = name }) => html`
+                <option value=${name} .selected=${name === this._pickerFilter}>${label}</option>`)}
             </select>`}
         </div>
       </div>
@@ -1067,7 +1087,7 @@ class Bloomin8LibraryPanel extends LitElement {
                       ? this._pickPhoto(image, e.target.checked)
                       : this._selectImage(image.path, e.target.checked)}>
                 </label>` : mode === "gallery" ? html`
-                <button class="thumbnail photo-preview-trigger" aria-label=${`Preview photo ${index + 1}`}
+                <button type="button" class="button button-media thumbnail photo-preview-trigger" aria-label=${`Preview photo ${index + 1}`}
                   ?disabled=${this._busy} @click=${() => this._previewPhoto(image)}>${this._thumbnail(image)}</button>
               ` : html`<div class="thumbnail">${this._thumbnail(image)}</div>`}
             </article>`;
@@ -1080,12 +1100,12 @@ class Bloomin8LibraryPanel extends LitElement {
       <section>
         <div class="section-header">
           ${this._dialogHeading("Playlists")}
-          <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${() => this._editPlaylist()}>New playlist</button>
+          <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${() => this._editPlaylist()}>New playlist</button>
         </div>
         ${this._playlists.length ? html`
           <div class="collections">
             ${this._playlists.map(({ name }) => html`
-              <button ?disabled=${this._busy} @click=${() => this._openPlaylist(name)}>
+              <button type="button" class="button" ?disabled=${this._busy} @click=${() => this._openPlaylist(name)}>
                 ${name}<span aria-hidden="true">›</span>
               </button>`)}
           </div>` : html`<p class="empty">Create a playlist or refresh the library to load playlists from the frame.</p>`}
@@ -1099,14 +1119,14 @@ class Bloomin8LibraryPanel extends LitElement {
         <div class="section-header">
           ${this._dialogHeading(name)}
           <div class="actions">
-            <button type="button" class="button-primary button-small" ?disabled=${this._busy}
+            <button type="button" class="button button-primary" ?disabled=${this._busy}
               @click=${() => this._play("show_playlist", { name }, "Playlist started.")}>Play</button>
             ${this._canAdvance ? html`
-              <button type="button" class="button-small" ?disabled=${this._busy}
+              <button type="button" class="button" ?disabled=${this._busy}
                 @click=${() => this._play("next", {}, "Advanced to the next image.")}>Next</button>` : nothing}
-            <button type="button" class="button-small" ?disabled=${this._busy}
+            <button type="button" class="button" ?disabled=${this._busy}
               @click=${() => this._editPlaylist(this._playlist, name)}>Edit</button>
-            <button type="button" class="button-small button-destructive" ?disabled=${this._busy}
+            <button type="button" class="button button-destructive" ?disabled=${this._busy}
               @click=${this._deletePlaylist}>Delete playlist</button>
           </div>
         </div>
@@ -1124,14 +1144,14 @@ class Bloomin8LibraryPanel extends LitElement {
           ${this._dialogHeading(draft.originalName ? "Edit playlist" : "New playlist")}
           <div class="actions">
             ${removal ? html`
-              <button type="button" class="button-small" @click=${() => { this._playlistRemoval = undefined; }}>Cancel</button>
-              <button type="button" class="button-small button-destructive" ?disabled=${!removal.size}
+              <button type="button" class="button" @click=${() => { this._playlistRemoval = undefined; }}>Cancel</button>
+              <button type="button" class="button button-destructive" ?disabled=${!removal.size}
                 @click=${this._removePlaylistPhotos}>Remove selected</button>
             ` : html`
-              <button type="button" class="button-small" ?disabled=${this._busy} @click=${this._addImages}>Add photos</button>
-              <button type="button" class="button-small" ?disabled=${this._busy || !draft.items.length}
+              <button type="button" class="button" ?disabled=${this._busy} @click=${this._addImages}>Add photos</button>
+              <button type="button" class="button" ?disabled=${this._busy || !draft.items.length}
                 @click=${() => { this._playlistRemoval = new Set(); }}>Remove photos</button>
-              <button type="submit" class="button-small" form="playlist-editor" ?disabled=${this._busy || !draft.name.trim()}>
+              <button type="submit" class="button button-primary" form="playlist-editor" ?disabled=${this._busy || !draft.name.trim()}>
                 ${savingCopy ? "Save as new playlist" : "Save playlist"}
               </button>`}
           </div>
@@ -1160,7 +1180,9 @@ class Bloomin8LibraryPanel extends LitElement {
             </div>
             ${draft.type === "time" && draft.items.length ? html`
               <details class="photo-schedule">
-                <summary>Photo schedule</summary>
+                <summary class="button button-ghost">
+                  Photo schedule <span class="frame-chevron" aria-hidden="true"></span>
+                </summary>
                 <div class="settings">${draft.items.map((item, i) => html`
                   <label>Photo ${i + 1}
                     <input required .value=${item.time || "00:00:00"}
@@ -1192,7 +1214,7 @@ class Bloomin8LibraryPanel extends LitElement {
                 this._playlistRemoval = selected;
               }}>
           </label>` : html`
-          <button type="button" class="thumbnail playlist-tile" aria-label=${`Photo ${index + 1}`}
+          <button type="button" class="button button-media thumbnail playlist-tile" aria-label=${`Photo ${index + 1}`}
             title="Drag to reorder or use Alt and the arrow keys"
             aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
             @keydown=${(event) => this._reorderFromKeyboard(event, index)}>${this._thumbnail(item)}</button>`}

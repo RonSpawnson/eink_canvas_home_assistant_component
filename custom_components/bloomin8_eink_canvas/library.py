@@ -46,12 +46,17 @@ class FrameLibrary:
         self._lock = asyncio.Lock()
         self._on_change = on_change
         self.galleries: dict[str, dict[str, dict]] = {}
+        self._gallery_titles: dict[str, str] = {}
         self.synced = False
 
     async def async_load(self) -> None:
         if cached := await self._store.async_load():
             self.galleries = cached["galleries"]
             self.synced = cached["synced"]
+            self._gallery_titles = cached.get("gallery_titles", {})
+
+    def gallery_title(self, name: str) -> str:
+        return self._gallery_titles.get(name, "Default gallery" if name == "default" else name)
 
     def image(self, path: str) -> dict:
         return self._image_entry(path) or {}
@@ -88,7 +93,9 @@ class FrameLibrary:
             return True
 
     async def _async_save(self) -> None:
-        await self._store.async_save({"galleries": self.galleries, "synced": self.synced})
+        await self._store.async_save({
+            "galleries": self.galleries, "synced": self.synced, "gallery_titles": self._gallery_titles,
+        })
         keys = {
             image["preview"]
             for images in self.galleries.values()
@@ -196,6 +203,7 @@ class FrameLibrary:
                                 image[field] = old.get(field)
             missing = await self._async_fill_previews(updated) if cache_previews else 0
             self.galleries = updated
+            self._gallery_titles = {name: title for name, title in self._gallery_titles.items() if name in updated}
             self.synced = True
             await self._async_save()
             return missing
@@ -237,6 +245,20 @@ class FrameLibrary:
             if not await self._api.delete_gallery(name):
                 return False
             self.galleries.pop(name, None)
+            self._gallery_titles.pop(name, None)
+            await self._async_save()
+            return True
+
+    async def async_rename_gallery(self, name: str, title: str) -> bool:
+        async with self._lock:
+            if name not in self.galleries:
+                return False
+            if any(
+                other != name and self.gallery_title(other).casefold() == title.casefold()
+                for other in self.galleries
+            ):
+                raise HomeAssistantError("A gallery already uses that name.")
+            self._gallery_titles[name] = title
             await self._async_save()
             return True
 
