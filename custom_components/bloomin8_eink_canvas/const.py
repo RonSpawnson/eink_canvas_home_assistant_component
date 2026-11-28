@@ -121,7 +121,6 @@ ATTR_ENTITY_ID = "entity_id"
 
 # List of all services (for registration/cleanup)
 SERVICE_NAMES = [
-    "update_settings",
     "upload_image_url",
     "upload_image_data",
     "upload_images_multi",

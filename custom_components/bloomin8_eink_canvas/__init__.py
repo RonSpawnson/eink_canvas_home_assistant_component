@@ -246,7 +246,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     _register_frame(coordinator.data or {})
 
     # Register services (only once, on first entry)
-    if not hass.services.has_service(DOMAIN, "update_settings"):
+    if not hass.services.has_service(DOMAIN, "upload_image_url"):
         _register_services(hass)
 
     # Set up platforms
@@ -641,34 +641,6 @@ def _register_services(hass: HomeAssistant) -> None:
     # ---------------------------------------------------------------------------
     # Service handlers (iterate over targeted entries)
     # ---------------------------------------------------------------------------
-
-    async def handle_update_settings(call: ServiceCall) -> None:
-        """Handle update device settings service."""
-        entries = _get_entries_from_service_call(hass, call)
-        settings_data = {}
-
-        if "sleep_duration" in call.data:
-            settings_data["sleep_duration"] = call.data["sleep_duration"]
-        if "max_idle" in call.data:
-            settings_data["max_idle"] = call.data["max_idle"]
-        if "idx_wake_sens" in call.data:
-            settings_data["idx_wake_sens"] = call.data["idx_wake_sens"]
-
-        if not settings_data:
-            _LOGGER.warning("No settings parameters provided")
-            return
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.update_settings(settings_data)
-            if success:
-                settings_str = ", ".join([f"{k}: {v}" for k, v in settings_data.items()])
-                _LOGGER.debug(f"Device settings updated: {settings_str}")
-                cached = runtime_data.coordinator.data or {}
-                updated = {**cached, **settings_data}
-                runtime_data.coordinator.async_set_updated_data(updated)
-            else:
-                _LOGGER.error("Settings update failed")
 
     async def handle_upload_image_url(call: ServiceCall) -> None:
         entries = _get_entries_from_service_call(hass, call)
@@ -1075,16 +1047,6 @@ def _register_services(hass: HomeAssistant) -> None:
             {
                 vol.Required("dithered_image_data"): cv.string,
                 vol.Required("filename"): cv.string,
-            },
-            None,
-        ),
-        (
-            "update_settings",
-            handle_update_settings,
-            {
-                vol.Optional("sleep_duration"): int,
-                vol.Optional("max_idle"): int,
-                vol.Optional("idx_wake_sens"): int,
             },
             None,
         ),

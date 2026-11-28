@@ -77,10 +77,6 @@ The fork also includes the light and dark integration icons contributed by Frenc
 
 ## BLOOMIN8 actions
 
-### Settings
-
-  * `bloomin8_eink_canvas.update_settings`: Update device settings (sleep duration, idle time, wake sensitivity).
-
 ### Images
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.

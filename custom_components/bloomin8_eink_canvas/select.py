@@ -7,6 +7,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_NAME, EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -84,6 +85,11 @@ class EinkBaseSelect(CoordinatorEntity, SelectEntity):
         # Never poll directly; we update from shared coordinator/runtime cache.
         self._attr_should_poll = False
 
+    async def _async_set_setting(self, key: str, value: int) -> None:
+        if not await self._config_entry.runtime_data.api_client.update_settings({key: value}):
+            raise HomeAssistantError(f"Could not update {self.name}")
+        self.coordinator.async_set_updated_data({**(self.coordinator.data or {}), key: value})
+
     @property
     def available(self) -> bool:
         """Return entity availability.
@@ -133,16 +139,7 @@ class EinkSleepDurationSelect(EinkBaseSelect):
             _LOGGER.error("Invalid sleep duration option: %s", option)
             return
 
-        # Call update_settings service with new sleep duration (minimal payload)
-        await self.hass.services.async_call(
-            DOMAIN,
-            "update_settings",
-            {
-                "entity_id": self.entity_id,
-                "sleep_duration": SLEEP_DURATION_OPTIONS[option],
-            },
-            blocking=True,
-        )
+        await self._async_set_setting("sleep_duration", SLEEP_DURATION_OPTIONS[option])
 
 
 class EinkMaxIdleSelect(EinkBaseSelect):
@@ -204,16 +201,7 @@ class EinkMaxIdleSelect(EinkBaseSelect):
                 new_max_idle,
             )
 
-        # Call update_settings service with new max idle time (minimal payload)
-        await self.hass.services.async_call(
-            DOMAIN,
-            "update_settings",
-            {
-                "entity_id": self.entity_id,
-                "max_idle": new_max_idle,
-            },
-            blocking=True,
-        )
+        await self._async_set_setting("max_idle", new_max_idle)
 
 
 class EinkWakeSensitivitySelect(EinkBaseSelect):
@@ -245,13 +233,4 @@ class EinkWakeSensitivitySelect(EinkBaseSelect):
             _LOGGER.error("Invalid wake sensitivity option: %s", option)
             return
 
-        # Call update_settings service with new wake sensitivity (minimal payload)
-        await self.hass.services.async_call(
-            DOMAIN,
-            "update_settings",
-            {
-                "entity_id": self.entity_id,
-                "idx_wake_sens": WAKE_SENSITIVITY_OPTIONS[option],
-            },
-            blocking=True,
-        ) 
+        await self._async_set_setting("idx_wake_sens", WAKE_SENSITIVITY_OPTIONS[option])

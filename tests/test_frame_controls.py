@@ -97,18 +97,19 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertEqual(await player.async_get_media_image(), artwork)
         api.get_image_bytes.assert_awaited_once_with(path, wake=False)
 
-    async def test_selects_include_their_entity_target(self):
-        hass = Mock()
-        hass.services.async_call = AsyncMock()
+    async def test_selects_write_to_the_frame_and_update_cached_settings(self):
         entry = Mock(data={"host": "first"})
-        add = Mock()
+        api = entry.runtime_data.api_client = AsyncMock()
+        coordinator = entry.runtime_data.coordinator
+        coordinator.data = {"battery": 80}
+        hass, add = Mock(), Mock()
         await select.async_setup_entry(hass, entry, add)
-        for entity in add.call_args.args[0]:
-            entity.entity_id = f"select.{entity.unique_id}"
+        settings = {"sleep_duration": 604800, "max_idle": -1, "idx_wake_sens": 5}
+        for entity, (key, value) in zip(add.call_args.args[0], settings.items(), strict=True):
             await entity.async_select_option(entity.options[-1])
-            args = hass.services.async_call.await_args.args
-            self.assertEqual(args[1], "update_settings")
-            self.assertEqual(args[2]["entity_id"], entity.entity_id)
+            api.update_settings.assert_awaited_with({key: value})
+            coordinator.async_set_updated_data.assert_called_with({"battery": 80, key: value})
+        hass.services.async_call.assert_not_called()
 
     async def test_upload_image_from_media_picker(self):
         hass = Mock()
@@ -168,6 +169,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertTrue(
             registered.isdisjoint(
                 {
+                    "update_settings",
                     "show_next",
                     "sleep",
                     "reboot",
