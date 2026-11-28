@@ -95,20 +95,6 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.wake.assert_not_awaited()
         self.read.assert_not_awaited()
 
-    async def test_wifi_setup_verifies_network_and_discards_credentials(self):
-        self.flow._ble_address = MAC
-        result = await self.flow.async_step_bluetooth_confirm({"configure_wifi": True})
-        self.assertEqual(result["step_id"], "wifi")
-        fields = {"ssid": "Test network", "password": "test-only"}
-        self.read.return_value = INFO | {"sta_ssid": "Previous network"}
-        retry = await self.flow.async_step_wifi(fields)
-        self.assertEqual(retry["errors"], {"base": "wifi_join_failed"})
-        self.read.return_value = INFO | {"sta_ssid": "Test network"}
-        result = await self.flow.async_step_wifi(fields)
-        self.assertEqual(result["data"]["mac_address"], MAC)
-        self.assertNotIn("password", result["data"])
-        self.assertNotIn("ssid", result["data"])
-
     async def test_bluetooth_card_reads_ip_before_connecting(self):
         advertisement = SimpleNamespace(
             address=MAC,
@@ -122,6 +108,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         )
         result = await self.flow.async_step_bluetooth(advertisement)
         self.assertEqual(result["step_id"], "bluetooth_confirm")
+        self.assertFalse(result["data_schema"].schema)
         self.assertEqual(result["description_placeholders"], {"name": "Kitchen"})
         self.wake.assert_not_awaited()
         self.read.assert_not_awaited()
@@ -451,6 +438,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             return_value=[advertisement(MAC), advertisement(other)],
         ):
             result = await self.flow.async_step_user()
+        self.assertEqual(set(result["data_schema"].schema), {"discovered_device"})
         field = result["data_schema"].schema["discovered_device"]
         self.assertEqual({opt["value"] for opt in field.config["options"]}, {MAC, other, "manual"})
         self.assertEqual(len(field.config["options"]), 3)

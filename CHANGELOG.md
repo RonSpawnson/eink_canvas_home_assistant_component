@@ -7,9 +7,6 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
-### Wi-Fi setup
-- Join a Wi-Fi network from Home Assistant setup through a Bluetooth proxy.
-
 ### Bug fixes
 - Play a still snapshot when a Home Assistant image entity is selected for display.
 - Preserve the 2160 × 3060 panel resolution when processing uploads for the 28.5-inch frame.
