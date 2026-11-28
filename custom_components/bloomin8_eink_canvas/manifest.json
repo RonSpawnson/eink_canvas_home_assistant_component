@@ -24,7 +24,7 @@
             "service_data_uuid": "0000180a-0000-1000-8000-00805f9b34fb"
         }
     ],
-    "codeowners": ["@ARPOBOT-BLOOMIN8"],
+    "codeowners": ["@Balloob"],
     "config_flow": true,
     "dependencies": [],
     "documentation": "https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component",
