@@ -496,8 +496,24 @@ def _convert_to_rgb(image: Image.Image) -> Image.Image:
     return image
 
 
-def _cover_image(image: Image.Image, target_width: int, target_height: int) -> Image.Image:
-    """Scale and crop image to cover the target area (center crop)."""
+def _cover_image(
+    image: Image.Image,
+    target_width: int,
+    target_height: int,
+    crop: tuple[float, float, float] | None = None,
+) -> Image.Image:
+    """Scale and crop the image to fill the canvas."""
+    if crop is not None:
+        center_x, center_y, zoom = crop
+        scale = max(target_width / image.width, target_height / image.height) * zoom
+        width = min(image.width, target_width / scale)
+        height = min(image.height, target_height / scale)
+        left = min(max(0, center_x * image.width - width / 2), image.width - width)
+        top = min(max(0, center_y * image.height - height / 2), image.height - height)
+        return image.resize(
+            (target_width, target_height), Image.Resampling.LANCZOS,
+            box=(left, top, left + width, top + height),
+        )
     image_aspect = image.width / image.height
     target_aspect = target_width / target_height
 
@@ -546,6 +562,7 @@ def _process_with_orientation(
     orientation: str,
     fill_mode: str,
     contain_color: str,
+    crop: tuple[float, float, float] | None = None,
 ) -> Image.Image:
     """Resize image to device resolution using same orientation/fill rules as media_player."""
     canvas_is_landscape = orientation == ORIENTATION_LANDSCAPE
@@ -563,7 +580,7 @@ def _process_with_orientation(
         actual_fill_mode = fill_mode
 
     if actual_fill_mode == FILL_MODE_COVER:
-        processed = _cover_image(image, target_width, target_height)
+        processed = _cover_image(image, target_width, target_height, crop)
     else:
         processed = _contain_image(image, target_width, target_height, _hex_to_rgb(contain_color))
 
@@ -613,6 +630,7 @@ async def _to_jpeg_bytes(
     screen_height: int,
     fill_mode: str | None = None,
     apply_exif_orientation: bool = False,
+    crop: tuple[float, float, float] | None = None,
 ) -> bytes:
     """Convert incoming bytes to JPEG (optionally resize/crop)."""
     orientation = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
@@ -641,6 +659,7 @@ async def _to_jpeg_bytes(
                 orientation,
                 fill_mode,
                 contain_color,
+                crop,
             )
         out = BytesIO()
         image.save(out, format="JPEG", quality=95)

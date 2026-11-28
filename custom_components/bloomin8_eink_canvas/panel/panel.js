@@ -6,6 +6,7 @@ const DIALOG_HISTORY_KEY = "bloomin8Dialog";
 const NEXT_TRACK = 32;
 const SECONDS_PER_HOUR = 60 * 60;
 const DEFAULT_DURATION = 3 * SECONDS_PER_HOUR;
+const MAX_CROP_ZOOM = 4;
 const stylesheet = new URL("./panel.css", import.meta.url);
 stylesheet.search = new URL(import.meta.url).search;
 const theme = document.createElement("link");
@@ -27,6 +28,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _images: { state: true },
     _libraryImages: { state: true },
     _previewImage: { state: true },
+    _sendingPhoto: { state: true },
     _uploadDraft: { state: true },
     _playlist: { state: true },
     _playlists: { state: true },
@@ -52,6 +54,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._playlists = [];
     this._selectedImages = new Set();
     this._pickerChanges = new Map();
+    this._cropPointers = new Map();
   }
 
   set hass(hass) {
@@ -77,6 +80,8 @@ class Bloomin8LibraryPanel extends LitElement {
 
   disconnectedCallback() {
     this._navigationWindow.removeEventListener("popstate", this._onPopState);
+    clearTimeout(this._noticeTimeout);
+    this._notice = "";
     super.disconnectedCallback();
   }
 
@@ -223,7 +228,10 @@ class Bloomin8LibraryPanel extends LitElement {
     if (!file?.size) return;
     this._error = "";
     const gallery = this._gallery ?? (this._galleries.includes("default") ? "default" : this._galleries[0] ?? "default");
-    this._uploadDraft = { file, gallery, url: URL.createObjectURL(file), framing: "default" };
+    this._uploadDraft = {
+      file, gallery, url: URL.createObjectURL(file), framing: "default",
+      crop: { x: 0.5, y: 0.5, zoom: 1 },
+    };
     await this.updateComplete;
     this.renderRoot.querySelector(".upload-preview")?.showModal();
     this._syncDialogHistory();
@@ -232,25 +240,74 @@ class Bloomin8LibraryPanel extends LitElement {
   _closeUpload() {
     if (this._uploadDraft) URL.revokeObjectURL(this._uploadDraft.url);
     this._uploadDraft = undefined;
+    this._cropPointers.clear();
+  }
+
+  _startCrop(event) {
+    if (this._busy || event.button !== 0 || this._cropPointers.size >= 2) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    this._cropPointers.set(event.pointerId, event);
+  }
+
+  _dragCrop(event, ratio) {
+    const previous = this._cropPointers.get(event.pointerId);
+    if (!previous || this._busy) return;
+    const other = [...this._cropPointers.values()].find((pointer) => pointer !== previous);
+    this._cropPointers.set(event.pointerId, event);
+
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    const beforeX = ((previous.clientX + (other ?? previous).clientX) / 2 - left) / width - 0.5;
+    const beforeY = ((previous.clientY + (other ?? previous).clientY) / 2 - top) / height - 0.5;
+    const afterX = ((event.clientX + (other ?? event).clientX) / 2 - left) / width - 0.5;
+    const afterY = ((event.clientY + (other ?? event).clientY) / 2 - top) / height - 0.5;
+    let zoom = this._uploadDraft.crop.zoom;
+    if (other) {
+      const before = Math.hypot(previous.clientX - other.clientX, previous.clientY - other.clientY);
+      const after = Math.hypot(event.clientX - other.clientX, event.clientY - other.clientY);
+      if (before > 0) zoom *= after / before;
+    }
+    this._adjustCrop(ratio, zoom, beforeX, beforeY, afterX, afterY);
+  }
+
+  _adjustCrop(ratio, zoom, beforeX = 0, beforeY = 0, afterX = 0, afterY = 0) {
+    const draft = this._uploadDraft;
+    const old = draft.crop;
+    const relativeAspect = draft.aspect / ratio;
+    const width = Math.max(1, relativeAspect);
+    const height = Math.max(1, 1 / relativeAspect);
+    zoom = Math.max(1, Math.min(MAX_CROP_ZOOM, zoom));
+    // Keep the same point in the photo under the midpoint of the gesture.
+    const x = old.x + beforeX / (width * old.zoom) - afterX / (width * zoom);
+    const y = old.y + beforeY / (height * old.zoom) - afterY / (height * zoom);
+    const minX = 0.5 / (width * zoom);
+    const minY = 0.5 / (height * zoom);
+    this._uploadDraft = { ...draft, crop: {
+      x: Math.max(minX, Math.min(1 - minX, x)),
+      y: Math.max(minY, Math.min(1 - minY, y)),
+      zoom,
+    } };
   }
 
   _upload(event) {
     const dialog = event.currentTarget.closest("dialog");
-    const { file, framing, gallery } = this._uploadDraft;
+    const { file, framing, gallery, crop } = this._uploadDraft;
     const data = new FormData();
     data.set("image", file);
     data.set("gallery", gallery);
     data.set("framing", framing);
+    if (framing === "cover") data.set("crop", JSON.stringify([crop.x, crop.y, crop.zoom]));
     this._run(async () => {
       const response = await this._hass.fetchWithAuth(
         `/api/${DOMAIN}/${encodeURIComponent(this._frameId)}/image`,
         { method: "POST", body: data }
       );
       if (!response.ok) throw new Error(await response.text() || "The upload failed.");
-      dialog.close();
-      if (this._gallery) await this._openGallery(this._gallery);
-      else await this._loadAllPhotos();
+      const image = await response.json();
+      this._libraryImages = [...this._libraryImages.filter(({ path }) => path !== image.path), image];
+      if (this._gallery) this._images = [...this._images.filter(({ path }) => path !== image.path), image];
       this._notice = "Image uploaded.";
+      await this._previewPhoto(image);
+      dialog.close();
     });
   }
 
@@ -437,6 +494,31 @@ class Bloomin8LibraryPanel extends LitElement {
     if (!image.thumbnail && this._previewImage === image) this._retryPreview();
   }
 
+  async _sendPhoto(event) {
+    if (this._busy) return;
+    const dialog = event.currentTarget.closest("dialog");
+    const { path } = this._previewImage;
+    this._sendingPhoto = true;
+    try {
+      await this._play("show_image", { path }, "Image sent to the frame.", () => dialog.close());
+    } finally {
+      this._sendingPhoto = false;
+    }
+  }
+
+  _deletePreviewPhoto(event) {
+    if (!window.confirm("Are you sure you want to delete this photo from the canvas?")) return;
+    const dialog = event.currentTarget.closest("dialog");
+    const { path } = this._previewImage;
+    this._run(async () => {
+      await this._update("delete_image", { path });
+      this._images = this._images.filter((photo) => photo.path !== path);
+      this._libraryImages = this._libraryImages.filter((photo) => photo.path !== path);
+      this._notice = "Image deleted.";
+      dialog.close();
+    });
+  }
+
   async _retryPreview() {
     const image = this._previewImage;
     if (!image || image.loading) return;
@@ -461,7 +543,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _play(operation, fields, notice, onSuccess) {
-    this._run(async () => {
+    return this._run(async () => {
       await this._update(operation, fields);
       this._notice = notice;
       onSuccess?.();
@@ -498,7 +580,7 @@ class Bloomin8LibraryPanel extends LitElement {
       <details class="overflow frame-menu" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
         <summary><span class="frame-name">${frame.name}</span><span class="frame-chevron" aria-hidden="true"></span></summary>
         <div class="overflow-items">
-          ${this._frames.map(({ id, name }) => html`
+          ${this._frames.length === 1 ? html`<em>No other canvases</em>` : this._frames.map(({ id, name }) => html`
             <button aria-current=${id === this._frameId ? "true" : nothing} ?disabled=${this._busy}
               @click=${(event) => {
                 const menu = event.currentTarget.closest("details");
@@ -530,7 +612,11 @@ class Bloomin8LibraryPanel extends LitElement {
       </wa-button>`;
   }
 
-  updated() {
+  updated(changed) {
+    if (changed.has("_notice")) {
+      clearTimeout(this._noticeTimeout);
+      if (this._notice) this._noticeTimeout = setTimeout(() => { this._notice = ""; }, 3500);
+    }
     const dialog = this.renderRoot.querySelector(".library-dialog");
     if (dialog) {
       if (!dialog.open) {
@@ -598,8 +684,12 @@ class Bloomin8LibraryPanel extends LitElement {
     return html`
       ${this._error && !this._previewImage && !this._uploadDraft
         ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
-      ${this._notice ? html`<p class="message" role="status">${this._notice}</p>` : nothing}
+      ${!this._previewImage && !this._uploadDraft ? this._renderNotice() : nothing}
       ${this._busy ? html`<p class="loading" role="status">Working…</p>` : nothing}`;
+  }
+
+  _renderNotice() {
+    return this._notice ? html`<div class="toast" role="status">${this._notice}</div>` : nothing;
   }
 
   _renderSectionDialog() {
@@ -785,10 +875,13 @@ class Bloomin8LibraryPanel extends LitElement {
           <p class="empty">Preview unavailable.</p>
           <wa-button size="small" appearance="outlined" @click=${this._retryPreview}>Retry preview</wa-button>`}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
-        <wa-button ?disabled=${this._busy || preview.loading} @click=${(event) => {
-          const dialog = event.currentTarget.closest("dialog");
-          this._play("show_image", { path: preview.path }, "Image sent to the frame.", () => dialog.close());
-        }}>Send to canvas</wa-button>
+        <div class="actions">
+          <button type="button" class="delete-photo" ?disabled=${this._busy}
+            @click=${this._deletePreviewPhoto}>Delete photo</button>
+          <wa-button ?loading=${this._sendingPhoto} ?disabled=${(this._busy && !this._sendingPhoto) || preview.loading}
+            @click=${this._sendPhoto}>Send to canvas</wa-button>
+        </div>
+        ${this._renderNotice()}
       </dialog>`;
   }
 
@@ -801,8 +894,16 @@ class Bloomin8LibraryPanel extends LitElement {
     const ratio = landscape ? screen.height / screen.width : screen.width / screen.height;
     const galleries = this._galleries.length ? this._galleries : [draft.gallery];
     const fit = draft.framing === "cover" || (draft.framing === "default" &&
-      (screen.fill_mode === "cover" || (screen.fill_mode === "auto" && draft.landscape === landscape)))
+      (screen.fill_mode === "cover" || (screen.fill_mode === "auto" && (draft.aspect > 1) === landscape)))
       ? "cover" : "contain";
+    const crop = draft.framing === "cover" && draft.aspect && !draft.previewFailed ? draft.crop : undefined;
+    let cropStyle = nothing;
+    if (crop) {
+      const relativeAspect = draft.aspect / ratio;
+      const width = Math.max(1, relativeAspect) * crop.zoom;
+      const height = Math.max(1, 1 / relativeAspect) * crop.zoom;
+      cropStyle = `width:${width * 100}%;height:${height * 100}%;left:${(0.5 - crop.x * width) * 100}%;top:${(0.5 - crop.y * height) * 100}%`;
+    }
     return html`
       <dialog class="photo-dialog upload-preview" aria-label="Add photo"
         @close=${this._closeUpload} @cancel=${(event) => { if (this._busy) event.preventDefault(); }}>
@@ -825,16 +926,24 @@ class Bloomin8LibraryPanel extends LitElement {
             <option value="original">Keep framing of already-edited photo</option>
           </select>
         </label>
-        <div class=${draft.framing === "original" ? "upload-original" : "upload-canvas"}
+        <div class=${draft.framing === "original" ? "upload-original" : crop ? "upload-canvas upload-crop" : "upload-canvas"}
           ?hidden=${draft.previewFailed}
-          style=${`--canvas-ratio:${ratio};--image-fit:${fit};--canvas-color:${screen.contain_color}`}>
-          <img src=${draft.url} alt="Selected photo"
+          style=${`--canvas-ratio:${ratio};--image-fit:${fit};--canvas-color:${screen.contain_color}`}
+          @pointerdown=${crop ? this._startCrop : nothing}
+          @pointermove=${crop ? (event) => this._dragCrop(event, ratio) : nothing}
+          @lostpointercapture=${(event) => this._cropPointers.delete(event.pointerId)}>
+          <img src=${draft.url} alt="Selected photo" style=${cropStyle} draggable="false"
             @load=${(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
-              this._uploadDraft = { ...this._uploadDraft, landscape: naturalWidth > naturalHeight };
+              this._uploadDraft = { ...this._uploadDraft, aspect: naturalWidth / naturalHeight };
             }}
             @error=${() => { this._uploadDraft = { ...this._uploadDraft, previewFailed: true }; }}>
         </div>
+        ${crop ? html`
+          <label class="crop-zoom">Zoom
+            <input type="range" min="1" max=${MAX_CROP_ZOOM} step="any" .value=${String(crop.zoom)}
+              ?disabled=${this._busy} @input=${(event) => this._adjustCrop(ratio, event.target.valueAsNumber)}>
+          </label>` : nothing}
         ${draft.previewFailed ? html`<p class="message">Preview unavailable for this file.</p>` : nothing}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">

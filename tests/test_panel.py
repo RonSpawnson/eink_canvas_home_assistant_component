@@ -1,3 +1,4 @@
+import json
 from inspect import unwrap
 from io import BytesIO
 from unittest import IsolatedAsyncioTestCase
@@ -181,3 +182,29 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                 with Image.open(BytesIO(upload.args[0])) as jpeg:
                     self.assertEqual(jpeg.size, size)
                     self.assertEqual(jpeg.getpixel((0, 0)), (edge, edge, edge))
+
+    async def test_upload_uses_selected_crop_and_returns_preview(self):
+        self.hass.config_entries.async_get_entry.return_value = Mock(options={})
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
+        path = "/gallerys/travel/test.jpg"
+        self.library.async_upload_image = AsyncMock(return_value=path)
+        self.library.image.return_value = {"preview": "cached"}
+        player = Mock()
+        player.get_browse_image_url.return_value = "/api/preview"
+
+        original = Image.new("RGB", (80, 40), "red")
+        original.paste("blue", (40, 0, 80, 40))
+        image = BytesIO()
+        original.save(image, "PNG")
+        image.seek(0)
+        form = {
+            "gallery": "travel", "image": FileField("image", "test.png", image, "image/png", {}),
+            "framing": "cover", "crop": "[0.8, 0.5, 2]",
+        }
+        request = Mock(app={panel.KEY_HASS: self.hass}, post=AsyncMock(return_value=form))
+        with patch.object(panel, "_media_player", return_value=player):
+            response = await unwrap(panel.PanelImageUploadView.post)(panel.PanelImageUploadView(), request, "one")
+        self.assertEqual(json.loads(response.body), {"name": "test.jpg", "path": path, "thumbnail": "/api/preview"})
+        with Image.open(BytesIO(self.library.async_upload_image.await_args.args[0])) as jpeg:
+            self.assertEqual(jpeg.size, (480, 800))
+            self.assertEqual(jpeg.getextrema(), ((0, 0), (0, 0), (254, 254)))

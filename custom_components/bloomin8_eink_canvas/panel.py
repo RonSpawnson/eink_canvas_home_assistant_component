@@ -1,5 +1,6 @@
 """Home Assistant panel for the frame's local media library."""
 
+import json
 from pathlib import Path
 
 from aiohttp import web
@@ -377,6 +378,15 @@ class PanelImageUploadView(HomeAssistantView):
         framing = form.get("framing", "default")
         if framing not in ("default", "original", FILL_MODE_COVER):
             raise web.HTTPBadRequest(text="Choose a framing option.")
+        crop = None
+        if framing == FILL_MODE_COVER and "crop" in form:
+            try:
+                x, y, zoom = json.loads(form["crop"])
+                if not (0 <= x <= 1 and 0 <= y <= 1 and 1 <= zoom <= 4):
+                    raise ValueError
+                crop = (x, y, zoom)
+            except (TypeError, ValueError) as err:
+                raise web.HTTPBadRequest(text="Choose a valid crop.") from err
         raw = await hass.async_add_executor_job(image.file.read)
         width, height = _frame_resolution(runtime)
         try:
@@ -389,12 +399,12 @@ class PanelImageUploadView(HomeAssistantView):
                 screen_height=height,
                 fill_mode=FILL_MODE_COVER if framing == FILL_MODE_COVER else None,
                 apply_exif_orientation=True,
+                crop=crop,
             )
         except (OSError, ValueError) as err:
             raise web.HTTPBadRequest(text="Could not read this image file.") from err
-        path = await _library(runtime).async_upload_image(
-            jpeg, _sanitize_filename(image.filename), gallery
-        )
+        library = _library(runtime)
+        path = await library.async_upload_image(jpeg, _sanitize_filename(image.filename), gallery)
         if not path:
             raise web.HTTPBadGateway(text="The frame could not upload the image.")
-        return self.json({"path": path})
+        return self.json(_image(path, _media_player(hass, entry_id), library))

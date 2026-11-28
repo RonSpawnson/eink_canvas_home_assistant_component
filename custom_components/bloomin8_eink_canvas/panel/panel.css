@@ -81,6 +81,20 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
 .section-header { justify-content: space-between; margin-bottom: 12px; }
 .message, .loading { margin-bottom: 12px; color: var(--muted); }
 .message.error { color: var(--danger); }
+.toast {
+  position: fixed;
+  z-index: 4;
+  inset-inline: 12px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin-inline: auto;
+  padding: 9px 16px;
+  border-radius: 8px;
+  color: var(--accent-text);
+  background: var(--accent);
+  pointer-events: none;
+}
 .empty { padding: 18px 0; color: var(--muted); }
 
 section {
@@ -177,6 +191,7 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
   overflow: auto;
 }
 .frame-menu .overflow-items button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.frame-menu em { padding: 8px 10px; white-space: nowrap; color: var(--muted); }
 .frame-menu button[aria-current="true"] { color: var(--accent); background: var(--selected); }
 .trash, .danger { color: var(--danger); }
 .trash { display: grid; place-items: center; min-width: 36px; padding: 4px; }
@@ -278,7 +293,8 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
 .dialog-back { flex: none; width: 36px; padding: 0; font-size: 22px; line-height: 1; }
 .photo-dialog::backdrop, .library-dialog::backdrop { background: #0008; }
 .photo-preview img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: 8px; }
-.photo-preview wa-button { display: block; width: max-content; margin: 12px auto 0; }
+.photo-preview .actions { justify-content: space-between; margin-top: 12px; }
+.delete-photo { color: var(--danger); }
 .upload-field { display: block; margin: 12px 0; }
 .upload-field select { display: block; width: 100%; margin-top: 4px; }
 .upload-canvas {
@@ -288,6 +304,11 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
   background: var(--canvas-color);
 }
 .upload-canvas img { display: block; width: 100%; height: 100%; object-fit: var(--image-fit); }
+.upload-crop { position: relative; overflow: hidden; cursor: grab; touch-action: none; }
+.upload-crop:active { cursor: grabbing; }
+.upload-crop img { position: absolute; pointer-events: none; }
+.crop-zoom { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.crop-zoom input { flex: 1; }
 .upload-original img { display: block; max-width: 100%; max-height: 48dvh; margin-inline: auto; }
 .upload-preview .actions { justify-content: flex-end; margin-top: 12px; }
 
