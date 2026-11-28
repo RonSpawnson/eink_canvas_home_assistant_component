@@ -32,6 +32,8 @@ For manual installation, copy the `custom_components/bloomin8_eink_canvas` folde
 
 Setup turns off the wake and sleep sounds on newly added frames that support this setting.
 
+When Home Assistant configures Wi-Fi for a new frame, it can install and select the default ripple effect from BLOOMIN8. It requests the preset for the frame's screen model. Setup can finish if the catalog or preset is unavailable.
+
 -----
 
 ## Upstream progress

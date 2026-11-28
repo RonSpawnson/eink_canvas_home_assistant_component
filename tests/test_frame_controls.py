@@ -1,11 +1,12 @@
 import asyncio
+import gzip
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from PIL import Image
 import voluptuous as vol
@@ -21,6 +22,67 @@ from custom_components.bloomin8_eink_canvas.media_player import EinkDisplayMedia
 
 
 class FrameControlTests(IsolatedAsyncioTestCase):
+    async def test_default_ripple_install_and_selection(self):
+        hass = Mock(async_add_executor_job=AsyncMock(side_effect=lambda job, *args: job(*args)))
+        session = MagicMock()
+        with patch.object(api_client, "async_get_clientsession", return_value=session):
+            api = api_client.EinkCanvasApiClient(hass, "frame.local")
+        model = "EL285TW2"
+        name = "Logo_Ripple"
+        url = "https://storage.googleapis.com/example/ripple.bin.gz"
+        package = gzip.compress(b"test ripple")
+        state = Mock(status=200, json=AsyncMock(return_value={"current": None, "items": []}))
+        catalog = Mock(status=200, json=AsyncMock(return_value={"data": {
+            "device_type": model, "name": name, "downloadUrl": url,
+            "file_size": len(package), "compressed": True,
+        }}))
+        content = Mock(readexactly=AsyncMock(return_value=package), read=AsyncMock(return_value=b""))
+        download = Mock(content=content)
+        session.put.return_value.__aenter__.return_value = Mock()
+        session.get.side_effect = [
+            MagicMock(**{"__aenter__.return_value": response}) for response in (state, catalog, download)
+        ]
+
+        await api.async_install_default_ripple(model)
+
+        listing, default, asset = session.get.call_args_list
+        self.assertEqual(listing.args[0], "http://frame.local/ripple/list")
+        self.assertEqual(default.kwargs["params"], {"device_type": model})
+        self.assertEqual(asset.args[0], url)
+        upload, select = session.put.call_args_list
+        self.assertEqual(upload.args[0], "http://frame.local/ripple")
+        self.assertEqual(upload.kwargs["params"], {"name": name})
+        self.assertTrue(upload.kwargs["data"].is_multipart)
+        self.assertEqual(select.args[0], "http://frame.local/ripple/current")
+        self.assertEqual(select.kwargs["json"], {"name": name})
+
+        session.get.reset_mock()
+        session.put.reset_mock()
+        state.json.return_value = {"current": None, "items": [{"name": name}]}
+        session.get.side_effect = [
+            MagicMock(**{"__aenter__.return_value": response}) for response in (state, catalog)
+        ]
+        await api.async_install_default_ripple(model)
+        self.assertEqual(session.get.call_count, 2)
+        self.assertEqual(session.put.call_count, 1)
+        self.assertEqual(session.put.call_args.args[0], "http://frame.local/ripple/current")
+
+        session.get.reset_mock(side_effect=True)
+        session.put.reset_mock()
+        state.json.return_value = {"current": "Custom", "items": [{"name": "Custom"}]}
+        session.get.return_value.__aenter__.return_value = state
+        await api.async_install_default_ripple(model)
+        self.assertEqual(session.get.call_count, 1)
+        session.put.assert_not_called()
+
+        state.json.return_value = {"current": None, "items": []}
+        catalog.status = 503
+        session.get.side_effect = [
+            MagicMock(**{"__aenter__.return_value": response}) for response in (state, catalog)
+        ]
+        await api.async_install_default_ripple(model)
+        session.put.assert_not_called()
+
     async def test_buttons_and_next_use_entity_client(self):
         for host in ("first", "second"):
             hass = Mock()

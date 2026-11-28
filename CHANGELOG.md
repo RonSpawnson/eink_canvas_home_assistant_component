@@ -70,6 +70,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Wake offline frames automatically through a Home Assistant Bluetooth proxy. An existing frame without a saved Bluetooth address learns it from its next device-info update. Use the frame app to change its name.
 - Adjust image orientation, fill mode, and background color in the integration options. Existing image preferences carry over.
 - Turn off wake and sleep sounds during setup on newly added frames that support this setting.
+- Install and select the default BLOOMIN8 ripple effect during Wi-Fi setup for new frames.
 
 ## [1.7.0] - 2026-07-29
 

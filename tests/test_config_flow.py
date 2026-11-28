@@ -207,17 +207,20 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         fields = {"name": "Living Room", "ssid": "Test network", "password": "test-only"}
         rename = AsyncMock(side_effect=[False, True])
         flow.EinkCanvasApiClient.return_value.update_settings = rename
+        install_ripple = flow.EinkCanvasApiClient.return_value.async_install_default_ripple = AsyncMock()
         self.read.return_value = INFO | {"sta_ssid": "Previous network"}
         retry = await self.flow.async_step_wifi(fields)
         self.assertEqual(retry["errors"], {"base": "wifi_join_failed"})
         rename.assert_not_awaited()
-        self.read.return_value = INFO | {"sta_ssid": "Test network"}
+        self.read.return_value = INFO | {"sta_ssid": "Test network", "screen_model": "EL285TW2"}
         retry = await self.flow.async_step_wifi(fields)
         self.assertEqual(retry["errors"], {"base": "name_update_failed"})
+        install_ripple.assert_not_awaited()
         self.wake.reset_mock()
         result = await self.flow.async_step_wifi({"name": "Living Room", "ssid": "Test network"})
         self.wake.assert_not_awaited()
         rename.assert_awaited_with({"name": "Living Room"})
+        install_ripple.assert_awaited_once_with("EL285TW2")
         self.assertEqual(result["title"], "Living Room")
         self.assertEqual(result["data"]["mac_address"], MAC)
         self.assertNotIn("password", result["data"])

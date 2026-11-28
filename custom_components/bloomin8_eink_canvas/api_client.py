@@ -11,9 +11,10 @@ import json
 import logging
 import re
 import time
+import zlib
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 import async_timeout
@@ -52,6 +53,8 @@ _LOGGER = logging.getLogger(__name__)
 _BLE_AUTO_WAKE_COOLDOWN_SECONDS = 5
 _BLE_POST_WAKE_SETTLE_SECONDS = 0.5
 _HTTP_ONLINE_POLL_INTERVAL_SECONDS = 1.0
+_DEFAULT_RIPPLE_URL = "https://einkshot-349134901638.us-central1.run.app/ripples/default"
+_MAX_RIPPLE_BYTES = 16 * 1024 * 1024
 
 
 class EinkCanvasApiClient:
@@ -721,6 +724,66 @@ class EinkCanvasApiClient:
         except Exception as err:
             _LOGGER.debug("Error in update settings: %s", err)
             return False
+
+    async def async_install_default_ripple(self, screen_model: str) -> None:
+        """Select the vendor's default ripple when provisioning Wi-Fi."""
+        base = f"http://{self._host}/ripple"
+        try:
+            async with self._session.get(f"{base}/list", timeout=aiohttp.ClientTimeout(total=3)) as response:
+                if response.status != 200:
+                    return
+                state = await response.json(content_type=None)
+            if not isinstance(state, dict) or state.get("current") or not isinstance(items := state.get("items"), list):
+                return
+
+            async with self._session.get(
+                _DEFAULT_RIPPLE_URL, params={"device_type": screen_model}, timeout=aiohttp.ClientTimeout(total=5)
+            ) as response:
+                if response.status != 200:
+                    return
+                catalog = await response.json()
+            preset = catalog.get("data") if isinstance(catalog, dict) else None
+            if not isinstance(preset, dict) or preset.get("device_type") != screen_model:
+                return
+            name = preset.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name):
+                return
+
+            if not any(isinstance(item, dict) and item.get("name") == name for item in items):
+                if items:
+                    return
+                url, size = preset.get("downloadUrl"), preset.get("file_size")
+                if not isinstance(url, str) or type(size) is not int or not 0 < size <= _MAX_RIPPLE_BYTES:
+                    return
+                location = urlsplit(url)
+                if location.scheme != "https" or location.netloc != "storage.googleapis.com":
+                    return
+                async with self._session.get(
+                    url, auto_decompress=False, allow_redirects=False,
+                    headers={"Accept-Encoding": "identity"}, timeout=aiohttp.ClientTimeout(total=10),
+                ) as response:
+                    response.raise_for_status()
+                    ripple = await response.content.readexactly(size)
+                    if await response.content.read(1):
+                        raise ValueError("Ripple size differs from catalog")
+                if preset.get("compressed") is True:
+                    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    ripple = await self._hass.async_add_executor_job(decoder.decompress, ripple, _MAX_RIPPLE_BYTES + 1)
+                    if not decoder.eof or not 0 < len(ripple) <= _MAX_RIPPLE_BYTES:
+                        raise ValueError("Invalid compressed ripple")
+                form = aiohttp.FormData()
+                form.add_field("file", ripple, filename=f"{name}.bin", content_type="application/octet-stream")
+                async with self._session.put(
+                    base, params={"name": name}, data=form, timeout=aiohttp.ClientTimeout(total=45)
+                ) as response:
+                    response.raise_for_status()
+
+            async with self._session.put(
+                f"{base}/current", json={"name": name}, timeout=aiohttp.ClientTimeout(total=5)
+            ) as response:
+                response.raise_for_status()
+        except (aiohttp.ClientError, TimeoutError, ValueError, asyncio.IncompleteReadError, zlib.error):
+            _LOGGER.debug("Could not install the default ripple for %s", screen_model)
 
     async def show_image(
         self,

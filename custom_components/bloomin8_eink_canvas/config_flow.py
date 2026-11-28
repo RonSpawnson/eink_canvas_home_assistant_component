@@ -61,6 +61,7 @@ class _DiscoveredCandidate:
     bt_mac_norm: str
     ssid: str | None = None
     beep_on: bool = False
+    screen_model: str | None = None
 
 
 def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> bool:
@@ -93,9 +94,11 @@ async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | 
     sn = info.get("sn")
     if not mac or not isinstance(sn, str) or not sn.strip():
         return None
+    screen_model = info.get("screen_model")
     return _DiscoveredCandidate(
         host, info.get("name"), sn.strip(), mac, info.get("sta_ssid"),
         beep_on=info.get("beep_on") is True,
+        screen_model=screen_model if isinstance(screen_model, str) else None,
     )
 
 
@@ -259,12 +262,12 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not frame or frame.bt_mac_norm != self._ble_address or frame.ssid != ssid:
                 errors["base"] = "wifi_join_failed"
             elif not name or name == frame.name:
-                return await self._finish(frame)
+                return await self._finish(frame, wifi_provisioned=True)
             else:
                 self._joined_host = frame.host
                 if await EinkCanvasApiClient(self.hass, frame.host).update_settings({CONF_NAME: name}):
                     frame.name = name
-                    return await self._finish(frame)
+                    return await self._finish(frame, wifi_provisioned=True)
                 errors["base"] = "name_update_failed"
         fields = {vol.Optional(CONF_NAME): str}
         if self._wifi_networks:
@@ -308,7 +311,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return await self._host_form("manual", None, already_woken=True)
 
     async def _finish(
-        self, frame: _DiscoveredCandidate, entry: config_entries.ConfigEntry | None = None
+        self, frame: _DiscoveredCandidate, entry: config_entries.ConfigEntry | None = None,
+        *, wifi_provisioned: bool = False,
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
@@ -340,6 +344,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if frame.beep_on:
             if not await EinkCanvasApiClient(self.hass, frame.host).update_settings({"beep_on": False}):
                 _LOGGER.warning("Could not turn off the beeper during setup for %s", title)
+        if wifi_provisioned and frame.screen_model:
+            await EinkCanvasApiClient(self.hass, frame.host).async_install_default_ripple(frame.screen_model)
         return self.async_create_entry(title=title, data=data)
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
