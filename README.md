@@ -127,7 +127,7 @@ Select a camera in the media browser to display a still image. If Home Assistant
 
 ## Power saving
 
-Home Assistant caches the current artwork in memory. Dashboard artwork requests can fetch the image while the frame is awake. If it is asleep, Home Assistant uses a cached copy for the same image when available.
+The media player and media browser read photo previews from Home Assistant's saved library, even while the frame sleeps. Use **Refresh library** to sync photos added outside Home Assistant. Home Assistant saves previews for photos it uploads individually.
 
 At startup, Home Assistant shows cached readings first, then checks Wi-Fi once in the background without waking the frame. Actions that change the display also refresh device info. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
 

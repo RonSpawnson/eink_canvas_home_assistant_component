@@ -26,7 +26,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Refresh frame status during a scheduled image pull. All entities use one coordinator snapshot and keep their last readings when the frame sleeps.
 
 ### Dashboard artwork
-- Opening the dashboard leaves a sleeping frame asleep, including after a Home Assistant restart.
+- Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
 - Pick an image from Home Assistant media or attach a file in the Upload image action.

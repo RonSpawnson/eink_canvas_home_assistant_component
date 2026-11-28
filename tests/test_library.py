@@ -23,7 +23,8 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.store = self.enterContext(patch.object(library, "Store")).return_value
         self.store.async_save = AsyncMock()
         self.store.async_load = AsyncMock()
-        self.cache = library.FrameLibrary(self.hass, self.api, "frame")
+        self.on_change = Mock()
+        self.cache = library.FrameLibrary(self.hass, self.api, "frame", on_change=self.on_change)
 
     async def test_refresh_follows_all_pages_and_reuses_previews_after_restart(self):
         image = BytesIO()
@@ -90,6 +91,7 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
 
         await self.cache.async_cache_missing_previews()
         self.assertIsNotNone(await self.cache.async_get_preview(path))
+        self.assertEqual(self.on_change.call_count, 2)
         self.api.async_ensure_awake.assert_awaited_once()
         self.api.get_galleries.assert_awaited_once()
 

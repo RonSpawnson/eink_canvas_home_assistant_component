@@ -240,7 +240,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     )
 
     # Store runtime data early so platforms can reference it even if the device is asleep.
-    library = FrameLibrary(hass, api_client, entry.entry_id)
+    library = FrameLibrary(hass, api_client, entry.entry_id, on_change=coordinator.async_update_listeners)
     runtime_data = RuntimeData(
         frame_id=frame_id, api_client=api_client, coordinator=coordinator, library=library
     )
@@ -751,7 +751,7 @@ def _register_services(hass: HomeAssistant) -> None:
             try:
                 screen_w, screen_h = await _get_screen_resolution(hass, entry)
                 jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
-                uploaded_path = await runtime_data.api_client.upload_image(
+                uploaded_path = await runtime_data.library.async_upload_image(
                     jpeg,
                     safe_filename,
                     gallery=gallery,
@@ -907,7 +907,7 @@ def _register_services(hass: HomeAssistant) -> None:
             try:
                 screen_w, screen_h = await _get_screen_resolution(hass, entry)
                 jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
-                uploaded_path = await runtime_data.api_client.upload_image(
+                uploaded_path = await runtime_data.library.async_upload_image(
                     jpeg,
                     safe_filename,
                     gallery=gallery,

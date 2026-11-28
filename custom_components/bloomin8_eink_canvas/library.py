@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import shutil
+from collections.abc import Callable
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -34,12 +35,16 @@ def is_path_segment(value: Any) -> bool:
 
 
 class FrameLibrary:
-    def __init__(self, hass: HomeAssistant, api: EinkCanvasApiClient, entry_id: str) -> None:
+    def __init__(
+        self, hass: HomeAssistant, api: EinkCanvasApiClient, entry_id: str,
+        *, on_change: Callable[[], None] | None = None,
+    ) -> None:
         self._hass = hass
         self._api = api
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.library.{entry_id}")
         self._directory = Path(hass.config.path(".storage", f"{DOMAIN}.previews", entry_id))
         self._lock = asyncio.Lock()
+        self._on_change = on_change
         self.galleries: dict[str, dict[str, dict]] = {}
         self.synced = False
 
@@ -87,6 +92,8 @@ class FrameLibrary:
             if image.get("preview")
         }
         await self._hass.async_add_executor_job(self._remove_unused_previews, keys)
+        if self._on_change is not None:
+            self._on_change()
 
     def _remove_unused_previews(self, keys: set[str]) -> None:
         for preview in self._directory.glob("*.jpg"):
@@ -111,8 +118,9 @@ class FrameLibrary:
                 temporary.unlink(missing_ok=True)
         return key
 
-    async def _async_cache_preview(self, path: str, image: dict) -> bool:
-        raw = await self._api.get_image_bytes(path, wake=False, check_reachable=False)
+    async def _async_cache_preview(self, path: str, image: dict, *, raw: bytes | None = None) -> bool:
+        if raw is None:
+            raw = await self._api.get_image_bytes(path, wake=False, check_reachable=False)
         if not raw:
             return False
         try:
@@ -235,15 +243,18 @@ class FrameLibrary:
                 await self._async_save()
             return {"deleted": deleted, "failed": failed}
 
-    async def async_upload_image(self, jpeg: bytes, filename: str, gallery: str) -> str | None:
+    async def async_upload_image(
+        self, jpeg: bytes, filename: str, gallery: str, *, show_now: bool = False,
+    ) -> str | None:
         async with self._lock:
-            path = await self._api.upload_image(jpeg, filename, gallery=gallery, show_now=False)
-            if not path:
-                return None
-            key = await self._hass.async_add_executor_job(self._write_preview, jpeg)
-            if path.startswith("/gallerys/") and len(parts := path.split("/")) == 4:
-                self.galleries.setdefault(parts[2], {})[parts[3]] = {"preview": key}
-                await self._async_save()
+            path = await self._api.upload_image(jpeg, filename, gallery=gallery, show_now=show_now)
+            if path and path.startswith("/gallerys/") and len(parts := path.split("/")) == 4:
+                image = self.galleries.setdefault(parts[2], {})[parts[3]] = {}
+                await self._async_cache_preview(path, image, raw=jpeg)
+                try:
+                    await self._async_save()
+                except OSError:
+                    _LOGGER.warning("Could not save the library after uploading %s", path)
             return path
 
     async def async_remove(self) -> None:

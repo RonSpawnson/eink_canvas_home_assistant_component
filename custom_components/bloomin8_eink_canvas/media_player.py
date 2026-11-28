@@ -19,7 +19,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components import media_source
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
@@ -28,7 +28,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.exceptions import HomeAssistantError
 
-from .thumbnail_utils import BytesLruTtlCache, guess_image_content_type
 from .library import PREVIEW_MEDIA_TYPE
 
 from .const import (
@@ -50,18 +49,6 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 _CAMERA_MEDIA_PREFIX = "media-source://camera/"
-
-# Media-player cards (and other clients) may refresh images frequently. If they load
-# the image directly from the device, each HTTP request can reset the device's idle
-# timer and prevent auto-sleep. To avoid that, we serve images via HA's
-# media_player proxy and cache the bytes in-memory for a short time.
-_MEDIA_IMAGE_CACHE_TTL_SECONDS = 60
-
-# Browse-media thumbnails are usually much smaller than the "currently displayed" image,
-# but clients may request many of them in a short time when the user opens a gallery.
-# We therefore cache them longer and cap the cache size.
-_BROWSE_IMAGE_CACHE_TTL_SECONDS = 30 * 60
-_BROWSE_IMAGE_CACHE_MAX_ITEMS = 256
 
 
 def _gallery_title(name: str) -> str:
@@ -103,7 +90,6 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the BLOOMIN8 E-Ink Canvas media player."""
-    host = config_entry.data[CONF_HOST]
     name = config_entry.data.get(CONF_NAME, DEFAULT_NAME)
 
     coordinator = config_entry.runtime_data.coordinator
@@ -111,7 +97,7 @@ async def async_setup_entry(
     # CoordinatorEntity.async_update triggers a coordinator refresh.
     # We already do an initial coordinator refresh during integration setup, so
     # update_before_add=True would cause an immediate extra HTTP fetch.
-    async_add_entities([EinkDisplayMediaPlayer(coordinator, hass, config_entry, host, name)], False)
+    async_add_entities([EinkDisplayMediaPlayer(coordinator, hass, config_entry, name)], False)
 
 
 class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
@@ -129,7 +115,6 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         coordinator,
         hass: HomeAssistant,
         config_entry: ConfigEntry,
-        host: str,
         name: str,
     ) -> None:
         """Initialize the media player."""
@@ -137,15 +122,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         self.hass = hass
         self._config_entry = config_entry
         self._frame_id = config_entry.runtime_data.frame_id
-        self._host = host
         self._device_name = name
         self._attr_name = None
         self._attr_unique_id = f"eink_display_{self._frame_id}_media_player"
         self._attr_state = MediaPlayerState.ON
         self._attr_media_content_type = MediaType.IMAGE
-        # Force Home Assistant to proxy the image instead of handing out a direct
-        # device URL to clients. This avoids clients repeatedly requesting the
-        # device image and keeping the Canvas awake.
         self._attr_media_image_remotely_accessible = False
         self._attr_has_entity_name = True
         self._screen_width = None
@@ -153,20 +134,6 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         # Updates are driven by the shared coordinator (if polling enabled) or by
         # action-driven refreshes that push new snapshots into the coordinator.
         self._attr_should_poll = False
-
-        # In-memory cache for the currently displayed image.
-        self._media_image_cache_lock = asyncio.Lock()
-        self._media_image_cache_path: str | None = None
-        self._media_image_cache_bytes: bytes | None = None
-        self._media_image_cache_content_type: str | None = None
-        self._media_image_cache_fetched_at: float = 0.0
-
-        # In-memory cache for browse-media thumbnails (keyed by device image path).
-        self._browse_image_cache_lock = asyncio.Lock()
-        self._browse_image_cache: BytesLruTtlCache[str] = BytesLruTtlCache(
-            ttl_seconds=_BROWSE_IMAGE_CACHE_TTL_SECONDS,
-            max_items=_BROWSE_IMAGE_CACHE_MAX_ITEMS,
-        )
 
     async def async_added_to_hass(self) -> None:
         """Register callbacks when entity is added."""
@@ -211,156 +178,44 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         )
 
     @property
-    def media_image_url(self) -> str | None:
-        """Return the current image URL for display."""
-        if self.coordinator.data and self.coordinator.data.get("image"):
-            return f"http://{self._host}{self.coordinator.data['image']}"
+    def _current_image_path(self) -> str | None:
+        path = (self.coordinator.data or {}).get("image")
+        return path if isinstance(path, str) and path else None
+
+    @property
+    def media_image_hash(self) -> str | None:
+        """Use the saved preview's content hash for the artwork URL."""
+        library = self._config_entry.runtime_data.library
+        if library is not None and (path := self._current_image_path):
+            return library.image(path).get("preview")
         return None
 
-    async def async_get_media_image(self) -> tuple[bytes, str] | None:
-        """Return bytes for the current media image.
-
-        Home Assistant will serve this through the media_player proxy endpoint.
-        We keep a small in-memory cache to avoid hitting the device repeatedly
-        if the UI refreshes the image frequently.
-        """
-        image_path: str | None = None
-        if self.coordinator.data:
-            image_path = self.coordinator.data.get("image")
-
-        if not image_path:
-            return None
-
-        now = time.monotonic()
-
-        async with self._media_image_cache_lock:
-            cached_path = self._media_image_cache_path
-            cached_bytes = self._media_image_cache_bytes
-            cached_type = self._media_image_cache_content_type
-            cached_at = self._media_image_cache_fetched_at
-
-            # Fresh cache hit
-            if (
-                cached_path == image_path
-                and cached_bytes is not None
-                and cached_type is not None
-                and (now - cached_at) < _MEDIA_IMAGE_CACHE_TTL_SECONDS
-            ):
-                _LOGGER.debug(
-                    "Serving cached media image via HA proxy (path=%s, age=%.1fs)",
-                    image_path,
-                    now - cached_at,
-                )
-                return (cached_bytes, cached_type)
-
-            runtime_data = self._config_entry.runtime_data
-            api_client = runtime_data.api_client
-
-            _LOGGER.debug(
-                "Fetching media image from device for HA proxy (path=%s)", image_path
-            )
-            image_bytes = await api_client.get_image_bytes(image_path, wake=False)
-
-            if not image_bytes:
-                # If the device is asleep/offline, returning the last cached
-                # image is better than repeatedly trying (which could keep it
-                # awake once it wakes).
-                if cached_path == image_path and cached_bytes is not None and cached_type is not None:
-                    _LOGGER.debug(
-                        "Device image fetch failed; serving stale cached image (path=%s)",
-                        image_path,
-                    )
-                    return (cached_bytes, cached_type)
-                return None
-
-            # Guess content-type from extension.
-            content_type = guess_image_content_type(image_path)
-
-            self._media_image_cache_path = image_path
-            self._media_image_cache_bytes = image_bytes
-            self._media_image_cache_content_type = content_type
-            self._media_image_cache_fetched_at = now
-
-            return (image_bytes, content_type)
+    async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
+        """Read the current artwork from the saved library."""
+        return await self._async_get_saved_preview(self._current_image_path)
 
     async def async_get_browse_image(
         self,
         media_content_type: str,
         media_content_id: str,
         media_image_id: str | None = None,
-    ) -> tuple[bytes | None, str | None] | None:
-        """Return bytes for a browse-media thumbnail.
+    ) -> tuple[bytes | None, str | None]:
+        """Read a browse thumbnail from the saved library."""
+        return await self._async_get_saved_preview(media_image_id or media_content_id)
 
-        Home Assistant will serve this through a proxy endpoint.
-
-        Security: never accept URLs here (SSRF). We only accept absolute device
-        paths (starting with "/") and we additionally scope to known image
-        folders.
-
-        Battery: we never wake the device for thumbnail requests.
-        """
-        image_path = media_image_id or media_content_id
-        if not image_path or not isinstance(image_path, str):
-            return None
-
-        if media_content_type == PREVIEW_MEDIA_TYPE:
-            library = self._config_entry.runtime_data.library
-            preview = await library.async_get_preview(image_path) if library else None
-            return (preview, "image/jpeg") if preview else (None, None)
-
-        # Only accept absolute device paths and scope to gallery images.
-        # NOTE: We intentionally do not accept URLs.
-        if not image_path.startswith("/gallerys/"):
-            _LOGGER.debug(
-                "Refusing browse image request for unsupported id (type=%s, id=%s)",
-                media_content_type,
-                image_path,
-            )
-            return None
-
-        now = time.monotonic()
-
-        async with self._browse_image_cache_lock:
-            cached_fresh = self._browse_image_cache.get_fresh(image_path, now=now)
-            if cached_fresh is not None:
-                _LOGGER.debug(
-                    "Serving cached browse image via HA proxy (path=%s, age=%.1fs)",
-                    image_path,
-                    now - cached_fresh.fetched_at,
-                )
-                return (cached_fresh.data, cached_fresh.content_type)
-
-            cached_any = self._browse_image_cache.get_any(image_path)
-
-            runtime_data = self._config_entry.runtime_data
-            api_client = runtime_data.api_client
-
-            _LOGGER.debug("Fetching browse image from device for HA proxy (path=%s)", image_path)
-            image_bytes = await api_client.get_image_bytes(image_path, wake=False)
-            if not image_bytes:
-                # If we have a stale cache entry, prefer returning it over failing.
-                if cached_any is not None:
-                    _LOGGER.debug(
-                        "Device browse image fetch failed; serving stale cached image (path=%s, age=%.1fs)",
-                        image_path,
-                        now - cached_any.fetched_at,
-                    )
-                    return (cached_any.data, cached_any.content_type)
-                return None
-
-            content_type = guess_image_content_type(image_path)
-            self._browse_image_cache.set(image_path, data=image_bytes, content_type=content_type, now=now)
-
-            return (image_bytes, content_type)
+    async def _async_get_saved_preview(self, path: str | None) -> tuple[bytes | None, str | None]:
+        library = self._config_entry.runtime_data.library
+        if isinstance(path, str) and library is not None:
+            if preview := await library.async_get_preview(path):
+                return preview, "image/jpeg"
+        return None, None
 
     @property
     def media_title(self) -> str | None:
         """Return the current media title."""
-        if not self.coordinator.data or not self.coordinator.data.get("image"):
-            return None
-
-        image_path = self.coordinator.data.get("image", "")
-        return image_path.split("/")[-1] if "/" in image_path else image_path
+        if path := self._current_image_path:
+            return path.rsplit("/", 1)[-1]
+        return None
 
     async def async_update(self) -> None:
         """Update entity state from cached coordinator/runtime data (no I/O)."""
@@ -429,7 +284,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             # Generate filename and upload
             filename = f"ha_{int(time.time() * 1000)}.jpg"
             gallery = "default"
-            uploaded_path = await api_client.upload_image(processed_image_data, filename, gallery=gallery)
+            uploaded_path = await runtime_data.library.async_upload_image(processed_image_data, filename, gallery)
             if not uploaded_path:
                 _LOGGER.error(f"Upload failed: {filename}")
                 raise HomeAssistantError(f"Upload failed: {filename}")

@@ -15,7 +15,7 @@ from homeassistant.components.camera import helper as camera_helper
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components import bloomin8_eink_canvas as integration
-from custom_components.bloomin8_eink_canvas import api_client, button, select
+from custom_components.bloomin8_eink_canvas import api_client, button, library, select
 from custom_components.bloomin8_eink_canvas.ble_wake import BleWakeResult
 from custom_components.bloomin8_eink_canvas.const import SERVICE_NAMES
 from custom_components.bloomin8_eink_canvas.media_player import EinkDisplayMediaPlayer
@@ -110,7 +110,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
                 getattr(api, method).assert_awaited_once_with()
             await buttons["Refresh Info"].async_press()
             coordinator.async_refresh_frame.assert_awaited_once_with()
-            player = EinkDisplayMediaPlayer(coordinator, hass, entry, host, host)
+            player = EinkDisplayMediaPlayer(coordinator, hass, entry, host)
             self.assertTrue(player.has_entity_name)
             self.assertIsNone(player.name)
             await player.async_media_next_track()
@@ -169,9 +169,11 @@ class FrameControlTests(IsolatedAsyncioTestCase):
     async def test_play_image_entity_uses_a_snapshot(self):
         entry = Mock()
         api = entry.runtime_data.api_client = AsyncMock()
-        api.upload_image.return_value = "/gallerys/default/resolved.jpg"
+        entry.runtime_data.library = Mock(
+            async_upload_image=AsyncMock(return_value="/gallerys/default/resolved.jpg"),
+        )
         entry.runtime_data.coordinator = AsyncMock()
-        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
+        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "Frame")
         player._screen_width, player._screen_height = 1200, 1600
         media_id = "media-source://image/image.front_door"
         with (
@@ -189,9 +191,11 @@ class FrameControlTests(IsolatedAsyncioTestCase):
     async def test_play_camera_uses_stream_when_snapshot_is_unavailable(self):
         entry = Mock()
         api = entry.runtime_data.api_client = AsyncMock()
-        api.upload_image.return_value = "/gallerys/default/camera.jpg"
+        entry.runtime_data.library = Mock(
+            async_upload_image=AsyncMock(return_value="/gallerys/default/camera.jpg"),
+        )
         entry.runtime_data.coordinator = AsyncMock()
-        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
+        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "Frame")
         player._screen_width, player._screen_height = 1200, 1600
         media_id = "media-source://camera/camera.front_door"
         camera = Mock(use_stream_for_stills=False)
@@ -214,7 +218,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         entry.runtime_data.library.image.return_value = {"preview": "cached"}
         api = entry.runtime_data.api_client = AsyncMock()
         coordinator = entry.runtime_data.coordinator = AsyncMock()
-        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "Frame")
         paths = ["/gallerys/travel/cover.jpg", "/gallerys/default/photo.jpg"]
         coordinator.playlists_cached = True
         coordinator.cached_playlists = Mock(return_value=[{"name": "Family Photos"}])
@@ -276,7 +280,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         entry.async_create_background_task.side_effect = (
             lambda _hass, coro, _name, **_kwargs: tasks.append(asyncio.create_task(coro))
         )
-        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "Frame")
 
         root, gallery = await asyncio.gather(
             player.async_browse_media(),
@@ -303,29 +307,45 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertEqual(integration._snap_to_supported_sizes(800, 480), (480, 800))
         self.assertEqual(integration._snap_to_supported_sizes(0, 0), (1200, 1600))
 
-    async def test_dashboard_artwork_leaves_sleeping_frame_asleep(self):
+    async def test_dashboard_and_browse_artwork_read_saved_previews(self):
         api = AsyncMock()
         entry = Mock()
-        entry.runtime_data.api_client = api
-        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
         path = "/gallerys/default/photo.jpg"
-        player.coordinator.data = {"image": path}
+        coordinator = Mock(data={"image": path}, last_contact_success=False)
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        hass = Mock(async_add_executor_job=AsyncMock(side_effect=lambda job, *args: job(*args)))
+        hass.config.path.side_effect = lambda *parts: str(directory.joinpath(*parts))
+        store = self.enterContext(patch.object(library, "Store")).return_value
+        store.async_save = AsyncMock()
+        store.async_load = AsyncMock()
+        entry.runtime_data.library = cache = library.FrameLibrary(hass, api, "frame")
+        player = EinkDisplayMediaPlayer(coordinator, hass, entry, "Frame")
+        self.assertEqual(await player.async_get_media_image(), (None, None))
+        self.assertIsNone(player.media_image_hash)
 
-        api.get_image_bytes.return_value = None
-        self.assertIsNone(await player.async_get_media_image())
-        api.get_image_bytes.assert_awaited_once_with(path, wake=False)
-
-        api.get_image_bytes.return_value = b"photo"
-        artwork = await player.async_get_media_image()
-        self.assertEqual(artwork, (b"photo", "image/jpeg"))
-        api.get_image_bytes.reset_mock()
-        self.assertEqual(await player.async_get_media_image(), artwork)
+        jpeg = BytesIO()
+        Image.new("RGB", (32, 24)).save(jpeg, "JPEG")
+        api.upload_image.return_value = path
+        await cache.async_upload_image(jpeg.getvalue(), "photo.jpg", "default")
+        store.async_load.return_value = store.async_save.await_args.args[0]
+        entry.runtime_data.library = library.FrameLibrary(hass, api, "frame")
+        await entry.runtime_data.library.async_load()
+        restarted_player = EinkDisplayMediaPlayer(coordinator, hass, entry, "Frame")
+        key = cache.image(path)["preview"]
+        restarted_player.entity_id = "media_player.canvas"
+        self.assertEqual(restarted_player.media_image_hash, key)
+        self.assertIn(f"&cache={key}", restarted_player.entity_picture)
+        self.assertTrue(restarted_player.entity_picture.startswith("/api/media_player_proxy/media_player.canvas?"))
+        expected = (await cache.async_get_preview(path), "image/jpeg")
+        self.assertIsNotNone(expected[0])
+        self.assertEqual(await restarted_player.async_get_media_image(), expected)
+        self.assertEqual(await restarted_player.async_get_browse_image(library.PREVIEW_MEDIA_TYPE, key, path), expected)
+        self.assertEqual(await restarted_player.async_get_browse_image("image/jpeg", path), expected)
+        self.assertEqual(
+            await restarted_player.async_get_browse_image("image/jpeg", "/gallerys/default/missing.jpg"), (None, None)
+        )
         api.get_image_bytes.assert_not_awaited()
-
-        player._media_image_cache_fetched_at -= 61
-        api.get_image_bytes.return_value = None
-        self.assertEqual(await player.async_get_media_image(), artwork)
-        api.get_image_bytes.assert_awaited_once_with(path, wake=False)
+        api.async_ensure_awake.assert_not_awaited()
 
     async def test_selects_write_to_the_frame_and_update_cached_settings(self):
         entry = Mock(data={"host": "first"})
@@ -348,7 +368,9 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         entry = Mock(entry_id="frame", options={})
         coordinator = Mock(data={"width": 1200}, async_refresh_frame=AsyncMock())
         hass.config_entries.async_entries.return_value = [entry]
-        hass.data = {integration.DOMAIN: {"frame": Mock(api_client=api, coordinator=coordinator)}}
+        hass.data = {integration.DOMAIN: {"frame": Mock(
+            api_client=api, coordinator=coordinator, library=Mock(async_upload_image=api.upload_image),
+        )}}
         integration._register_services(hass)
         action = next(
             call for call in hass.services.async_register.call_args_list
