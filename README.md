@@ -1,7 +1,6 @@
-# BLOOMIN8 E-Ink Canvas for Home Assistant
+# BLOOMIN8 E-Ink Canvas for Home Assistant (community fork)
 
-[](https://github.com/custom-components/hacs) [](https://github.com/4seacz/bloomin8_eink_canvas_home_assistant/releases) [](https://www.google.com/search?q=LICENSE)
-
+This is a fork of the [official BLOOMIN8 integration](https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component). We are updating the integration to follow Home Assistant development best practices and are working to contribute all of these improvements upstream.
 
 ## Getting Started
 
