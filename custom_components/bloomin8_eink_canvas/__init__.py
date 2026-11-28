@@ -1,9 +1,10 @@
 """The BLOOMIN8 E-Ink Canvas integration."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 import logging
 import re
@@ -26,7 +27,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .coordinator import EinkCanvasDeviceInfoCoordinator, STORAGE_KEY_PREFIX, STORAGE_VERSION
 
@@ -74,6 +75,36 @@ class RuntimeData:
     coordinator: EinkCanvasDeviceInfoCoordinator
     unsub_coordinator_listener: Callable[[], None] | None = None
     library: FrameLibrary | None = None
+    _library_sync_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+
+    async def async_initialize_library(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        library = self.library
+        if library is None or (library.synced and self.coordinator.playlists_cached):
+            return
+        async with self._library_sync_lock:
+            needs_index = not library.synced
+            if needs_index:
+                await library.async_refresh(cache_previews=False)
+            try:
+                if not self.coordinator.playlists_cached:
+                    if not needs_index:
+                        await self.api_client.async_ensure_awake()
+                    await self.coordinator.async_refresh_playlists()
+            finally:
+                if needs_index:
+                    # Let browsing use the saved index while photo downloads finish.
+                    entry.async_create_background_task(
+                        hass, library.async_cache_missing_previews(), "BLOOMIN8 library previews",
+                        eager_start=False,
+                    )
+
+    async def async_refresh_library(self) -> int:
+        if self.library is None:
+            raise HomeAssistantError("Frame library is unavailable.")
+        async with self._library_sync_lock:
+            missing = await self.library.async_refresh()
+            await self.coordinator.async_refresh_playlists()
+            return missing
 
 
 # Extend ConfigEntry to type hint runtime_data

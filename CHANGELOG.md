@@ -35,6 +35,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Browse and play local playlists and their images. Home Assistant caches playlist information so you can browse it while the frame sleeps.
 - Manage frame galleries, upload images, and edit and reorder playlists from the BLOOMIN8 sidebar panel.
 - Browse cached photo previews and playlists while the frame sleeps. Use Refresh library to fetch changes from the frame.
+- The media browser builds the library cache on first open and downloads previews in the background. Later browsing reads the saved library.
 - Open frames, galleries, and playlists on separate pages. Select photos for deletion from the gallery actions menu. New playlist photos default to three hours.
 - The panel syncs a frame's library on first open and shows a full-screen progress view during sync.
 - Open a frame's Library to see playlist covers and photos. Select the frame name in the toolbar to switch frames.

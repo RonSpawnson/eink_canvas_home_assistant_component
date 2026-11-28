@@ -177,6 +177,10 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             self._store.async_delay_save(self._cache_contents, 1)
             return playlists
 
+    @property
+    def playlists_cached(self) -> bool:
+        return self._playlists is not None and self._playlists.keys() <= self._playlist_details.keys()
+
     def cached_playlists(self) -> list[dict[str, Any]]:
         cached = self._playlists or {}
         return [
@@ -255,7 +259,13 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
                 time.time() - self._playlists_updated_at >= _PLAYLIST_CACHE_TTL
                 and not self._playlist_lock.locked()
             ):
-                await self.async_list_playlists(wake=False)
+                if self.playlists_cached:
+                    try:
+                        await self.async_refresh_playlists()
+                    except HomeAssistantError as err:
+                        self.logger.debug("Could not refresh cached playlists: %s", err)
+                else:
+                    await self.async_list_playlists(wake=False)
         return data
 
     async def async_refresh_frame(self) -> dict[str, Any] | None:

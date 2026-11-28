@@ -150,7 +150,7 @@ class FrameLibrary:
             else:
                 return images
 
-    async def async_refresh(self) -> int:
+    async def async_refresh(self, *, cache_previews: bool = True) -> int:
         """Fetch all gallery pages and save new or changed previews."""
         async with self._lock:
             await self._api.async_ensure_awake()
@@ -165,7 +165,6 @@ class FrameLibrary:
             preview_keys = await self._hass.async_add_executor_job(
                 lambda: {path.stem for path in self._directory.glob("*.jpg")}
             )
-            pending = []
             for gallery, images in updated.items():
                 previous = self.galleries.get(gallery, {})
                 for name, image in images.items():
@@ -178,20 +177,32 @@ class FrameLibrary:
                         and image["time"] == old.get("time")
                     ):
                         image["preview"] = old["preview"]
-                        continue
-                    pending.append((f"/gallerys/{gallery}/{name}", image))
-
-            missing = 0
-            for start in range(0, len(pending), _PREVIEW_BATCH_SIZE):
-                results = await asyncio.gather(*(
-                    self._async_cache_preview(path, image)
-                    for path, image in pending[start:start + _PREVIEW_BATCH_SIZE]
-                ))
-                missing += results.count(False)
+            missing = await self._async_fill_previews(updated) if cache_previews else 0
             self.galleries = updated
             self.synced = True
             await self._async_save()
             return missing
+
+    async def async_cache_missing_previews(self) -> None:
+        async with self._lock:
+            await self._async_fill_previews(self.galleries)
+            await self._async_save()
+
+    async def _async_fill_previews(self, galleries: dict[str, dict[str, dict]]) -> int:
+        pending = [
+            (f"/gallerys/{gallery}/{name}", image)
+            for gallery, images in galleries.items()
+            for name, image in images.items()
+            if not image.get("preview")
+        ]
+        missing = 0
+        for start in range(0, len(pending), _PREVIEW_BATCH_SIZE):
+            results = await asyncio.gather(*(
+                self._async_cache_preview(path, image)
+                for path, image in pending[start:start + _PREVIEW_BATCH_SIZE]
+            ))
+            missing += results.count(False)
+        return missing
 
     async def async_create_gallery(self, name: str) -> bool:
         async with self._lock:

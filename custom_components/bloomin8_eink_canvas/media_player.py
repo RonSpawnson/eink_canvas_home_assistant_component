@@ -685,17 +685,27 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
         """Browse frame galleries, playlists, and Home Assistant media."""
+        media_id = media_content_id or ""
+        is_playlist = media_id == "playlists" or media_id.startswith("playlist:")
         try:
-            if media_content_id in (None, "", "device_galleries"):
-                return await self._browse_root()
-            elif media_content_id.startswith("gallery:"):
-                gallery_name = media_content_id[8:]
-                return await self._browse_gallery_images(gallery_name)
-            elif media_content_id == "playlists":
-                return await self._browse_playlists()
-            elif media_content_id.startswith("playlist:"):
-                return await self._browse_playlist(media_content_id.removeprefix("playlist:"))
-            elif media_content_id == "local_media":
+            if media_id in ("", "device_galleries") or media_id.startswith("gallery:") or is_playlist:
+                runtime = self._config_entry.runtime_data
+                if runtime.library is not None and (
+                    not runtime.library.synced or (is_playlist and not self.coordinator.playlists_cached)
+                ):
+                    try:
+                        await runtime.async_initialize_library(self.hass, self._config_entry)
+                    except HomeAssistantError as err:
+                        _LOGGER.warning("Could not initialize frame library: %s", err)
+            if media_id in ("", "device_galleries"):
+                return self._browse_root()
+            elif media_id.startswith("gallery:"):
+                return self._browse_gallery_images(media_id.removeprefix("gallery:"))
+            elif media_id == "playlists":
+                return self._browse_playlists()
+            elif is_playlist:
+                return self._browse_playlist(media_id.removeprefix("playlist:"))
+            elif media_id == "local_media":
                 # Show the *media source root* so the user can browse all providers
                 # (local media, camera sources, streamers, TTS, ...). Individual
                 # providers may still error if not configured, which is handled in
@@ -740,15 +750,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 children=[],
             )
 
-    async def _browse_root(self) -> BrowseMedia:
+    def _browse_root(self) -> BrowseMedia:
         """Browse root level - show device galleries and local media."""
         runtime = self._config_entry.runtime_data
         library = runtime.library
-        if library is not None and library.synced:
-            names = library.galleries
-        else:
-            galleries = await runtime.api_client.get_galleries() or []
-            names = [gallery["name"] for gallery in galleries if gallery.get("name")]
+        names = library.galleries if library is not None else ()
         children = [
             BrowseMedia(
                 title=_gallery_title(name),
@@ -781,15 +787,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _browse_gallery_images(self, gallery_name: str) -> BrowseMedia:
+    def _browse_gallery_images(self, gallery_name: str) -> BrowseMedia:
         """Browse images in a specific gallery."""
         runtime_data = self._config_entry.runtime_data
         library = runtime_data.library
-        if library is not None and library.synced:
-            names = library.galleries.get(gallery_name, {})
-        else:
-            gallery_data = await runtime_data.api_client.get_gallery_images(gallery_name) or {}
-            names = [image.get("name", "") for image in gallery_data.get("data", [])]
+        names = library.galleries.get(gallery_name, {}) if library is not None else ()
         children = [
             self._browse_frame_image(f"/gallerys/{gallery_name}/{name}", name) for name in names
         ]
@@ -803,10 +805,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _browse_playlists(self) -> BrowseMedia:
-        playlists = await self.coordinator.async_list_playlists(use_cache=True)
-        if playlists is None:
-            raise HomeAssistantError("Could not load playlists from the frame")
+    def _browse_playlists(self) -> BrowseMedia:
+        playlists = self.coordinator.cached_playlists()
         return BrowseMedia(
             title="Playlists",
             media_class=MediaClass.DIRECTORY,
@@ -817,10 +817,10 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             children=[_playlist_media(playlist["name"]) for playlist in playlists],
         )
 
-    async def _browse_playlist(self, name: str) -> BrowseMedia:
-        playlist = await self.coordinator.async_get_playlist(name, use_cache=True)
+    def _browse_playlist(self, name: str) -> BrowseMedia:
+        playlist = self.coordinator.cached_playlist(name)
         if playlist is None:
-            raise HomeAssistantError("Could not load the playlist from the frame")
+            raise HomeAssistantError("Playlist is unavailable in the frame library cache")
         children = []
         for image in playlist["list"]:
             path = image.get("name") if isinstance(image, dict) else None
@@ -831,14 +831,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     def _browse_frame_image(self, path: str, title: str) -> BrowseMedia:
         # Proxy thumbnails so remote clients can browse through Home Assistant.
         library = self._config_entry.runtime_data.library
-        if library is not None and library.synced:
-            preview = library.image(path).get("preview")
-            thumbnail = (
-                self.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
-                if preview else None
-            )
-        else:
-            thumbnail = self.get_browse_image_url(MediaType.IMAGE, path, media_image_id=path)
+        preview = library.image(path).get("preview") if library is not None else None
+        thumbnail = (
+            self.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
+            if preview else None
+        )
         return BrowseMedia(
             title=title,
             media_class=MediaClass.IMAGE,

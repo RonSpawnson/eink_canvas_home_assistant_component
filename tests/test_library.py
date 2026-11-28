@@ -72,6 +72,27 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.cache.galleries, {"default": {"saved.jpg": {}}})
         self.store.async_save.assert_not_awaited()
 
+    async def test_index_is_available_before_previews_download(self):
+        image = BytesIO()
+        Image.new("RGB", (620, 800)).save(image, format="PNG")
+        self.api.get_image_bytes.return_value = image.getvalue()
+        self.api.get_galleries.return_value = [{"name": "default"}]
+        self.api.get_gallery_images.return_value = {
+            "data": [{"name": "photo.jpg", "size": 500, "time": 1}], "more": False,
+        }
+        path = "/gallerys/default/photo.jpg"
+
+        await self.cache.async_refresh(cache_previews=False)
+        self.assertTrue(self.cache.synced)
+        self.assertIsNone(await self.cache.async_get_preview(path))
+        self.api.get_image_bytes.assert_not_awaited()
+        self.store.async_save.assert_awaited_once()
+
+        await self.cache.async_cache_missing_previews()
+        self.assertIsNotNone(await self.cache.async_get_preview(path))
+        self.api.async_ensure_awake.assert_awaited_once()
+        self.api.get_galleries.assert_awaited_once()
+
     async def test_refresh_preview_repairs_one_cached_photo(self):
         path = "/gallerys/default/photo.jpg"
         self.cache.galleries = {"default": {"photo.jpg": {}, "other.jpg": {}}}

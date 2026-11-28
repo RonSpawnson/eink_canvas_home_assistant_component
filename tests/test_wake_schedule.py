@@ -85,6 +85,15 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         restored._api.get_playlists.assert_not_awaited()
         restored._api.get_playlist.assert_not_awaited()
 
+        api.get_playlists.return_value = [{"name": "Travel", "time": 124}]
+        updated = {**playlist, "list": [{"name": "/gallerys/travel/photo.jpg", "duration": 10800}]}
+        api.get_playlist.return_value = updated
+        await coord._async_update_data()
+        self.assertTrue(coord.playlists_cached)
+        self.assertEqual(coord.cached_playlist("Travel"), updated)
+        api.get_playlist.assert_awaited_with("Travel", wake=False)
+
+        coord._playlists_updated_at -= 24 * 60 * 60
         api.get_playlists.return_value = []
         await coord._async_update_data()
         self.assertEqual(await coord.async_list_playlists(use_cache=True), [])

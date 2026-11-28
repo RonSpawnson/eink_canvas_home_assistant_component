@@ -259,8 +259,7 @@ async def _ws_refresh(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     runtime = _frame(hass, msg["entry_id"])
-    missing_previews = await _library(runtime).async_refresh()
-    await runtime.coordinator.async_refresh_playlists()
+    missing_previews = await runtime.async_refresh_library()
     connection.send_result(msg["id"], {"missing_previews": missing_previews})
 
 

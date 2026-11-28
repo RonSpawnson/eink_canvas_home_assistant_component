@@ -1,3 +1,4 @@
+import asyncio
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -123,31 +124,35 @@ class FrameControlTests(IsolatedAsyncioTestCase):
 
     async def test_browse_and_play_frame_playlist(self):
         entry = Mock()
-        entry.runtime_data.library = None
+        entry.runtime_data.library = Mock(synced=True, galleries={"default": {}})
+        entry.runtime_data.library.image.return_value = {"preview": "cached"}
         api = entry.runtime_data.api_client = AsyncMock()
         coordinator = entry.runtime_data.coordinator = AsyncMock()
         player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")
-        api.get_galleries.return_value = [{"name": "default"}]
-        coordinator.async_list_playlists.return_value = [{"name": "Family Photos"}]
         paths = ["/gallerys/travel/cover.jpg", "/gallerys/default/photo.jpg"]
-        coordinator.async_get_playlist.return_value = {"list": [{"name": path} for path in paths]}
+        coordinator.playlists_cached = True
+        coordinator.cached_playlists = Mock(return_value=[{"name": "Family Photos"}])
+        coordinator.cached_playlist = Mock(return_value={"list": [{"name": path} for path in paths]})
 
         root = await player.async_browse_media()
         folder = next(item for item in root.children if item.title == "Playlists")
-        coordinator.async_list_playlists.assert_not_awaited()
+        coordinator.cached_playlists.assert_not_called()
         playlists = await player.async_browse_media(folder.media_content_type, folder.media_content_id)
         (item,) = playlists.children
         self.assertTrue(item.can_play)
         self.assertTrue(item.can_expand)
         self.assertEqual(item.media_content_type, "playlist")
         self.assertEqual(item.media_content_id, "playlist:Family Photos")
-        coordinator.async_list_playlists.assert_awaited_once_with(use_cache=True)
+        coordinator.cached_playlists.assert_called_once_with()
 
         with patch.object(player, "get_browse_image_url", return_value="/thumbnail"):
             playlist = await player.async_browse_media(item.media_content_type, item.media_content_id)
         self.assertEqual([child.media_content_id for child in playlist.children], paths)
         self.assertTrue(all(child.can_play and child.thumbnail for child in playlist.children))
-        coordinator.async_get_playlist.assert_awaited_once_with("Family Photos", use_cache=True)
+        coordinator.cached_playlist.assert_called_once_with("Family Photos")
+        api.get_galleries.assert_not_awaited()
+        coordinator.async_list_playlists.assert_not_awaited()
+        coordinator.async_get_playlist.assert_not_awaited()
 
         await player.async_play_media(item.media_content_type, item.media_content_id)
         api.show_playlist.assert_awaited_once_with("Family Photos")
@@ -158,6 +163,53 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         await player.async_play_media(image.media_content_type, image.media_content_id)
         api.show_image.assert_awaited_once_with(paths[0])
         api.get_image_bytes.assert_not_awaited()
+
+    async def test_first_media_browse_builds_one_shared_cache(self):
+        photo = "/gallerys/default/photo.jpg"
+        api = AsyncMock()
+        coordinator = Mock(playlists_cached=False)
+        coordinator.cached_playlists.return_value = [{"name": "Family"}]
+        coordinator.cached_playlist.return_value = {"list": [{"name": photo}]}
+        library = Mock(synced=False, galleries={})
+        library.image.return_value = {}
+
+        async def load_index(**_kwargs):
+            await asyncio.sleep(0)
+            library.galleries = {"default": {"photo.jpg": {}}}
+            library.synced = True
+
+        async def load_playlists():
+            coordinator.playlists_cached = True
+
+        library.async_refresh = AsyncMock(side_effect=load_index)
+        library.async_cache_missing_previews = AsyncMock()
+        coordinator.async_refresh_playlists = AsyncMock(side_effect=load_playlists)
+        entry = Mock()
+        entry.runtime_data = integration.RuntimeData("frame", api, coordinator, library=library)
+        tasks = []
+        entry.async_create_background_task.side_effect = (
+            lambda _hass, coro, _name, **_kwargs: tasks.append(asyncio.create_task(coro))
+        )
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")
+
+        root, gallery = await asyncio.gather(
+            player.async_browse_media(),
+            player.async_browse_media(media_content_id="gallery:default"),
+        )
+        self.assertEqual(root.children[0].title, "Default gallery")
+        self.assertEqual([item.media_content_id for item in gallery.children], [photo])
+        self.assertIsNone(gallery.children[0].thumbnail)
+        await asyncio.gather(*tasks)
+        library.async_refresh.assert_awaited_once_with(cache_previews=False)
+        library.async_cache_missing_previews.assert_awaited_once_with()
+        coordinator.async_refresh_playlists.assert_awaited_once_with()
+
+        playlist = await player.async_browse_media(media_content_id="playlist:Family")
+        self.assertEqual([item.media_content_id for item in playlist.children], [photo])
+        api.get_galleries.assert_not_awaited()
+        api.get_gallery_images.assert_not_awaited()
+        api.async_ensure_awake.assert_not_awaited()
+        coordinator.async_refresh_playlists.assert_awaited_once_with()
 
     def test_large_panel_upload_resolution(self):
         for dimensions in ((2160, 3060), (3060, 2160)):
