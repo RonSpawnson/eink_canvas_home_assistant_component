@@ -68,6 +68,7 @@ except Exception:  # pragma: no cover
 class RuntimeData:
     """Runtime data for BLOOMIN8 E-Ink Canvas integration."""
 
+    frame_id: str
     api_client: EinkCanvasApiClient
     coordinator: EinkCanvasDeviceInfoCoordinator
     unsub_coordinator_listener: Callable[[], None] | None = None
@@ -137,12 +138,50 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+@callback
+def _migrate_frame_ids(hass: HomeAssistant, entry: EinkCanvasConfigEntry, mac: str) -> None:
+    devices = dr.async_get(hass)
+    linked = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    identifier = (DOMAIN, mac)
+    if any(identifier in device.identifiers for device in linked):
+        return
+
+    host = entry.data[CONF_HOST]
+    old_identifier = (DOMAIN, host)
+    device = next((item for item in linked if old_identifier in item.identifiers), None)
+    if device is None and len(linked) == 1:
+        # Reconfiguration may already have replaced the host in the config entry.
+        device = linked[0]
+        previous = [key for key in device.identifiers if key[0] == DOMAIN]
+        if len(previous) != 1:
+            return
+        old_identifier = previous[0]
+
+    entities = er.async_get(hass)
+    old_prefix = f"eink_display_{old_identifier[1]}_"
+    for entity in er.async_entries_for_config_entry(entities, entry.entry_id):
+        if entity.platform != DOMAIN or not entity.unique_id.startswith(old_prefix):
+            continue
+        suffix = entity.unique_id.removeprefix(old_prefix)
+        new_id = f"eink_display_{mac}_{suffix}"
+        if entities.async_get_entity_id(entity.domain, DOMAIN, new_id) is None:
+            entities.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+    if device is not None and devices.async_get_device(identifiers={identifier}) is None:
+        devices.async_update_device(
+            device.id, new_identifiers=(device.identifiers - {old_identifier}) | {identifier}
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> bool:
     """Set up BLOOMIN8 E-Ink Canvas from a config entry."""
     host = entry.data[CONF_HOST]
     name = entry.data.get(CONF_NAME, DEFAULT_NAME)
 
-    mac_address = (entry.data.get(CONF_MAC_ADDRESS) or "").strip()
+    mac_address = normalize_bt_mac(entry.data.get(CONF_MAC_ADDRESS)) or ""
+    frame_id = mac_address or host
+    if mac_address:
+        _migrate_frame_ids(hass, entry, mac_address)
 
     @callback
     def record_ble_connection(address: str) -> None:
@@ -165,7 +204,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     )
 
     # Store runtime data early so platforms can reference it even if the device is asleep.
-    runtime_data = RuntimeData(api_client=api_client, coordinator=coordinator)
+    runtime_data = RuntimeData(frame_id=frame_id, api_client=api_client, coordinator=coordinator)
     entry.runtime_data = runtime_data
 
     # Store runtime data in hass.data for multi-device service lookup
@@ -184,7 +223,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
                 metadata[field] = value.strip()
         device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
-            identifiers={(DOMAIN, host)},
+            identifiers={(DOMAIN, frame_id)},
             name=name,
             manufacturer="BLOOMIN8",
             model="E-Ink Canvas",

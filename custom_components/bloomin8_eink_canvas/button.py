@@ -39,7 +39,7 @@ class EinkBaseButton(ButtonEntity):
         """Initialize the button."""
         self.hass = hass
         self._config_entry = config_entry
-        self._host = host
+        self._frame_id = config_entry.runtime_data.frame_id
         self._device_name = device_name
         self._attr_has_entity_name = True
 
@@ -47,11 +47,10 @@ class EinkBaseButton(ButtonEntity):
     def device_info(self) -> DeviceInfo:
         """Return device information."""
         return DeviceInfo(
-            identifiers={(DOMAIN, self._host)},
+            identifiers={(DOMAIN, self._frame_id)},
             name=self._device_name,
             manufacturer="BLOOMIN8",
             model="E-Ink Canvas",
-            # configuration_url=f"http://{self._host}",  # Disabled to prevent external access
         )
 
 
@@ -62,7 +61,7 @@ class EinkSleepButton(EinkBaseButton):
         """Initialize the button."""
         super().__init__(hass, config_entry, host, device_name)
         self._attr_name = "Sleep"
-        self._attr_unique_id = f"eink_display_{host}_sleep"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_sleep"
         self._attr_icon = "mdi:sleep"
         self._attr_entity_category = EntityCategory.CONFIG
 
@@ -79,7 +78,7 @@ class EinkRebootButton(EinkBaseButton):
         """Initialize the button."""
         super().__init__(hass, config_entry, host, device_name)
         self._attr_name = "Reboot"
-        self._attr_unique_id = f"eink_display_{host}_reboot"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_reboot"
         self._attr_icon = "mdi:restart"
         self._attr_entity_category = EntityCategory.CONFIG
 
@@ -96,7 +95,7 @@ class EinkClearScreenButton(EinkBaseButton):
         """Initialize the button."""
         super().__init__(hass, config_entry, host, device_name)
         self._attr_name = "Clear Screen"
-        self._attr_unique_id = f"eink_display_{host}_clear_screen"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_clear_screen"
         self._attr_icon = "mdi:monitor-clean"
         self._attr_entity_category = EntityCategory.CONFIG
 
@@ -114,7 +113,7 @@ class EinkWhistleButton(EinkBaseButton):
         """Initialize the button."""
         super().__init__(hass, config_entry, host, device_name)
         self._attr_name = "Whistle"
-        self._attr_unique_id = f"eink_display_{host}_whistle"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_whistle"
         self._attr_icon = "mdi:whistle"
         self._attr_entity_category = EntityCategory.CONFIG
 
@@ -131,7 +130,7 @@ class EinkRefreshButton(EinkBaseButton):
         """Initialize the button."""
         super().__init__(hass, config_entry, host, device_name)
         self._attr_name = "Refresh Info"
-        self._attr_unique_id = f"eink_display_{host}_refresh"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_refresh"
         self._attr_icon = "mdi:refresh"
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
 

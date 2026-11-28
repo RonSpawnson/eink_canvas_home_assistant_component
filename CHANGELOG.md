@@ -7,6 +7,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Device identity
+- Use the Bluetooth address to keep the device and its entities stable across host changes. Existing host-based registrations migrate in place when the address is known.
+- Include local light and dark brand icons.
+
 ### Bluetooth presence
 - The Connectivity sensor uses Bluetooth sightings after the first Bluetooth discovery. A proxy added after IP setup links to the existing frame by its Bluetooth address. You can override this in the integration options.
 

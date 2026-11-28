@@ -26,7 +26,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             entry = SimpleNamespace(
                 entry_id=host,
                 data={"host": host},
-                runtime_data=SimpleNamespace(api_client=api, coordinator=coordinator),
+                runtime_data=SimpleNamespace(frame_id=host, api_client=api, coordinator=coordinator),
             )
             add = Mock()
             await button.async_setup_entry(hass, entry, add)

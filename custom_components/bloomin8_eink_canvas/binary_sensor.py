@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from homeassistant.components import bluetooth
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.const import CONF_HOST, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
@@ -28,9 +28,9 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
     def __init__(self, entry):
         super().__init__(entry.runtime_data.coordinator)
         self._entry = entry
-        host = entry.data[CONF_HOST]
-        self._attr_unique_id = f"eink_display_{host}_connectivity"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, host)})
+        frame_id = entry.runtime_data.frame_id
+        self._attr_unique_id = f"eink_display_{frame_id}_connectivity"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, frame_id)})
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()

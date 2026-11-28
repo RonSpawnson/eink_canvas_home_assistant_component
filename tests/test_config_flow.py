@@ -376,6 +376,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         update.side_effect = lambda entry, *, data: setattr(entry, "data", data)
         with (
             patch.object(integration, "EinkCanvasApiClient") as api,
+            patch.object(integration, "_migrate_frame_ids"),
             patch.object(integration.dr, "async_get"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
         ):
