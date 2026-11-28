@@ -1198,69 +1198,47 @@ class EinkCanvasApiClient:
             # Fallback to a predictable path if parsing fails.
             return f"/gallerys/{gallery}/{filename}"
 
-    async def get_galleries(self) -> list[dict[str, Any]]:
-        """Get list of all galleries via /gallery/list endpoint.
-
-        Returns:
-            List of gallery objects with 'name' field, e.g., [{"name": "default"}]
-
-        Note:
-            Device returns content-type text/json instead of application/json.
-        """
+    async def get_galleries(self) -> list[dict[str, Any]] | None:
         try:
             await self.async_ensure_awake()
-            async with self._session.get(
-                f"http://{self._host}/gallery/list"
-            ) as response:
-                if response.status == 200:
-                    text_response = await response.text()
-                    try:
-                        return json.loads(text_response)
-                    except json.JSONDecodeError as err:
-                        _LOGGER.error("Failed to parse galleries response: %s", err)
-                return []
+            async with async_timeout.timeout(10):
+                async with self._session.get(f"http://{self._host}/gallery/list") as response:
+                    if response.status == 200:
+                        galleries = await response.json(content_type=None)
+                        if isinstance(galleries, list):
+                            return galleries
         except Exception as err:
             _LOGGER.error("Error getting galleries: %s", err)
-            return []
+        return None
 
     async def get_gallery_images(
         self,
         gallery_name: str,
         offset: int = 0,
-        limit: int = 100
-    ) -> dict[str, Any]:
-        """Get paginated list of images from a gallery via /gallery endpoint.
-
-        Args:
-            gallery_name: Gallery name to query
-            offset: Starting index for pagination
-            limit: Number of items per page
-
-        Returns:
-            Dict with 'data' (list of images), 'total', 'offset', 'limit'
-            Each image has 'name', 'size', 'time' fields.
-        """
+        limit: int = 100,
+        *,
+        full: bool = False,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        params = {"gallery_name": gallery_name, "offset": offset, "limit": limit}
+        # Full mode reaches images beyond the firmware's 51-image default window.
+        if full:
+            params["full"] = "1"
+        if cursor:
+            params["cursor"] = cursor
         try:
             await self.async_ensure_awake()
-            params = {
-                "gallery_name": gallery_name,
-                "offset": offset,
-                "limit": limit
-            }
-            async with self._session.get(
-                f"http://{self._host}/gallery",
-                params=params
-            ) as response:
-                if response.status == 200:
-                    text_response = await response.text()
-                    try:
-                        return json.loads(text_response)
-                    except json.JSONDecodeError as err:
-                        _LOGGER.error("Failed to parse gallery images response: %s", err)
-                return {"data": []}
+            async with async_timeout.timeout(10):
+                async with self._session.get(
+                    f"http://{self._host}/gallery", params=params
+                ) as response:
+                    if response.status == 200:
+                        page = await response.json(content_type=None)
+                        if isinstance(page, dict) and isinstance(page.get("data"), list):
+                            return page
         except Exception as err:
             _LOGGER.error("Error getting gallery images: %s", err)
-            return {"data": []}
+        return None
 
     async def upload_images_multi(
         self,

@@ -90,6 +90,9 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the BLOOMIN8 E-Ink Canvas component."""
+    from .panel import async_setup_panel
+
+    await async_setup_panel(hass)
     return True
 
 
@@ -251,6 +254,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    from .panel import async_show_panel
+
+    await async_show_panel(hass)
     entry.async_create_background_task(
         hass, coordinator.async_refresh(), "BLOOMIN8 startup refresh", eager_start=False
     )
@@ -543,6 +549,63 @@ def _snap_to_supported_sizes(width: int, height: int) -> tuple[int, int]:
     return 1200, 1600
 
 
+async def _get_screen_resolution(
+    hass: HomeAssistant,
+    entry: EinkCanvasConfigEntry,
+) -> tuple[int, int]:
+    """Get screen resolution from device info, with safe fallback."""
+    runtime_data = _get_runtime_data(hass, entry)
+    device_info = runtime_data.coordinator.data
+
+    if not device_info:
+        device_info = await runtime_data.coordinator.async_refresh_frame()
+
+    if device_info:
+        width = int(device_info.get("width", 1200) or 1200)
+        height = int(device_info.get("height", 1600) or 1600)
+        return _snap_to_supported_sizes(width, height)
+    return _snap_to_supported_sizes(1200, 1600)
+
+async def _to_jpeg_bytes(
+    hass: HomeAssistant,
+    entry: EinkCanvasConfigEntry,
+    raw: bytes,
+    *,
+    process: bool,
+    screen_width: int,
+    screen_height: int,
+) -> bytes:
+    """Convert incoming bytes to JPEG (optionally resize/crop)."""
+    orientation = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
+    fill_mode = entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
+    contain_color = entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
+
+    def _work() -> bytes:
+        try:
+            image = Image.open(BytesIO(raw))
+        except Exception as err:
+            head = raw[:32]
+            head_hex = head.hex()
+            raise ValueError(
+                f"Input is not a supported image (len={len(raw)}, head_hex={head_hex}). "
+                "Provide base64 of an actual PNG/JPEG/WebP/etc., or use upload_dithered_image_data for raw data."
+            ) from err
+        image = _convert_to_rgb(image)
+        if process:
+            image = _process_with_orientation(
+                image,
+                screen_width,
+                screen_height,
+                orientation,
+                fill_mode,
+                contain_color,
+            )
+        out = BytesIO()
+        image.save(out, format="JPEG", quality=95)
+        return out.getvalue()
+
+    return await hass.async_add_executor_job(_work)
+
 # ---------------------------------------------------------------------------
 # Service registration
 # ---------------------------------------------------------------------------
@@ -580,63 +643,6 @@ def _register_services(hass: HomeAssistant) -> None:
             return await _download_bytes(hass, as_text)
 
         return raw
-
-    async def _get_screen_resolution(
-        hass: HomeAssistant,
-        entry: EinkCanvasConfigEntry,
-    ) -> tuple[int, int]:
-        """Get screen resolution from device info, with safe fallback."""
-        runtime_data = _get_runtime_data(hass, entry)
-        device_info = runtime_data.coordinator.data
-
-        if not device_info:
-            device_info = await runtime_data.coordinator.async_refresh_frame()
-
-        if device_info:
-            width = int(device_info.get("width", 1200) or 1200)
-            height = int(device_info.get("height", 1600) or 1600)
-            return _snap_to_supported_sizes(width, height)
-        return _snap_to_supported_sizes(1200, 1600)
-
-    async def _to_jpeg_bytes(
-        hass: HomeAssistant,
-        entry: EinkCanvasConfigEntry,
-        raw: bytes,
-        *,
-        process: bool,
-        screen_width: int,
-        screen_height: int,
-    ) -> bytes:
-        """Convert incoming bytes to JPEG (optionally resize/crop)."""
-        orientation = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
-        fill_mode = entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
-        contain_color = entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
-
-        def _work() -> bytes:
-            try:
-                image = Image.open(BytesIO(raw))
-            except Exception as err:
-                head = raw[:32]
-                head_hex = head.hex()
-                raise ValueError(
-                    f"Input is not a supported image (len={len(raw)}, head_hex={head_hex}). "
-                    "Provide base64 of an actual PNG/JPEG/WebP/etc., or use upload_dithered_image_data for raw data."
-                ) from err
-            image = _convert_to_rgb(image)
-            if process:
-                image = _process_with_orientation(
-                    image,
-                    screen_width,
-                    screen_height,
-                    orientation,
-                    fill_mode,
-                    contain_color,
-                )
-            out = BytesIO()
-            image.save(out, format="JPEG", quality=95)
-            return out.getvalue()
-
-        return await hass.async_add_executor_job(_work)
 
     # ---------------------------------------------------------------------------
     # Service handlers (iterate over targeted entries)
@@ -810,7 +816,7 @@ def _register_services(hass: HomeAssistant) -> None:
         """List galleries via GET /gallery/list."""
         entry = _get_single_entry_from_service_call(hass, call)
         runtime_data = _get_runtime_data(hass, entry)
-        galleries = await runtime_data.api_client.get_galleries()
+        galleries = await runtime_data.api_client.get_galleries() or []
         _LOGGER.debug(f"Galleries: {len(galleries)}")
         if SupportsResponse is not None:
             return {"galleries": galleries}
@@ -1137,6 +1143,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) 
 
         # Only remove services when the last entry is unloaded
         if not hass.data.get(DOMAIN):
+            from .panel import async_hide_panel
+
+            async_hide_panel(hass)
             for service in SERVICE_NAMES:
                 if hass.services.has_service(DOMAIN, service):
                     hass.services.async_remove(DOMAIN, service)

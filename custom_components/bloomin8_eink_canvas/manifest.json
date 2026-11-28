@@ -26,7 +26,7 @@
     ],
     "codeowners": ["@Balloob"],
     "config_flow": true,
-    "dependencies": [],
+    "dependencies": ["http", "panel_custom", "websocket_api"],
     "documentation": "https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component",
     "homekit": {},
     "integration_type": "device",

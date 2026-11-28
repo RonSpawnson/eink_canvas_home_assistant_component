@@ -81,6 +81,8 @@ The official BLOOMIN8 mobile app manages its galleries and playlists in the clou
 
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
 
+Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Browse, upload, display, or delete gallery images. Build playlists from any gallery on the frame and drag images to reorder them. The panel loads its interface libraries from jsDelivr. The integration communicates with the frame over the local network.
+
 ### Images
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.

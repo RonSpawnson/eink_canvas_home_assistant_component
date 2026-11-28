@@ -736,7 +736,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     async def _browse_root(self) -> BrowseMedia:
         """Browse root level - show device galleries and local media."""
-        galleries = await self._config_entry.runtime_data.api_client.get_galleries()
+        galleries = await self._config_entry.runtime_data.api_client.get_galleries() or []
         children = [
             BrowseMedia(
                 title=_gallery_title(name),
@@ -775,7 +775,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         runtime_data = self._config_entry.runtime_data
         api_client = runtime_data.api_client
 
-        gallery_data = await api_client.get_gallery_images(gallery_name)
+        gallery_data = await api_client.get_gallery_images(gallery_name) or {}
         children = []
         for image in gallery_data.get("data", []):
             name = image.get("name", "")
