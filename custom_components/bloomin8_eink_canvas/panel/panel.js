@@ -20,7 +20,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _busy: { state: true },
     _error: { state: true },
     _notice: { state: true },
-    _tab: { state: true },
+    _section: { state: true },
     _galleries: { state: true },
     _gallery: { state: true },
     _images: { state: true },
@@ -32,6 +32,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _dirty: { state: true },
     _adding: { state: true },
     _pickerFilter: { state: true },
+    _pickerChanges: { state: true },
     _dropIndex: { state: true },
     _canAdvance: { state: true },
     _lastFrame: { state: true },
@@ -42,12 +43,12 @@ class Bloomin8LibraryPanel extends LitElement {
 
   constructor() {
     super();
-    this._tab = "galleries";
     this._frames = [];
     this._galleries = [];
     this._images = [];
     this._playlists = [];
     this._selectedImages = new Set();
+    this._pickerChanges = new Map();
   }
 
   set hass(hass) {
@@ -107,7 +108,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _canLeaveDraft() {
-    return !this._dirty || window.confirm("Discard unsaved playlist changes?");
+    return (!this._dirty && !this._pickerChanges.size) || window.confirm("Discard unsaved playlist changes?");
   }
 
   async _selectFrame(id) {
@@ -116,7 +117,7 @@ class Bloomin8LibraryPanel extends LitElement {
     try {
       localStorage.setItem(this._storageKey, id);
     } catch {}
-    this._tab = "galleries";
+    this._section = "galleries";
     this._updateNextTrack();
     this._galleries = [];
     this._playlists = [];
@@ -144,9 +145,9 @@ class Bloomin8LibraryPanel extends LitElement {
     this._closeDraft();
   }
 
-  _openTab(tab) {
+  _openSection(section) {
     if (!this._canLeaveDraft()) return;
-    this._tab = tab;
+    this._section = section;
     this._playlist = undefined;
     this._closeGallery();
     this._closeDraft();
@@ -274,14 +275,13 @@ class Bloomin8LibraryPanel extends LitElement {
       items: playlist.list ?? [],
     };
     this._dirty = false;
-    this._adding = false;
+    this._closePicker();
   }
 
   _closeDraft() {
     this._draft = undefined;
-    this._pickerItems = undefined;
     this._dirty = false;
-    this._adding = false;
+    this._closePicker();
   }
 
   _changeDraft(changes) {
@@ -299,9 +299,13 @@ class Bloomin8LibraryPanel extends LitElement {
     this._run(async () => {
       await this._loadPickerImages();
       this._pickerFilter = "";
-      this._pickerItems = this._draft.items;
       this._adding = true;
     });
+  }
+
+  _closePicker() {
+    this._adding = false;
+    this._pickerChanges = new Map();
   }
 
   async _loadPickerImages() {
@@ -311,16 +315,26 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _pickPhoto(image, checked) {
-    if (checked && !this._pickerItems.some((item) => item.name === image.path)) {
-      this._pickerItems = [
-        ...this._pickerItems,
-        { ...image, name: image.path, duration: DEFAULT_DURATION, time: "00:00:00" },
-      ];
+    const changes = new Map(this._pickerChanges);
+    const existing = this._draft.items.some(({ name }) => name === image.path);
+    if (checked === existing) {
+      changes.delete(image.path);
+    } else {
+      changes.set(image.path, checked
+        ? { ...image, name: image.path, duration: DEFAULT_DURATION, time: "00:00:00" }
+        : null);
     }
-    const selected = new Set(this._draft.items.map(({ name }) => name));
-    if (checked) selected.add(image.path);
-    else selected.delete(image.path);
-    this._changeDraft({ items: this._pickerItems.filter(({ name }) => selected.has(name)) });
+    this._pickerChanges = changes;
+  }
+
+  _applyPicker() {
+    this._changeDraft({
+      items: [
+        ...this._draft.items.filter(({ name }) => this._pickerChanges.get(name) !== null),
+        ...[...this._pickerChanges.values()].filter(Boolean),
+      ],
+    });
+    this._closePicker();
   }
 
   _moveItem(from, to) {
@@ -446,9 +460,12 @@ class Bloomin8LibraryPanel extends LitElement {
     const frame = this._frames.find(({ id }) => id === this._frameId);
     const links = [
       ["Frames", this._framesPage],
-      [frame.name, () => this._openTab(this._tab)],
-      [this._tab === "galleries" ? "Galleries" : "Playlists", () => this._openTab(this._tab)],
+      [frame.name, () => this._openSection()],
     ];
+    if (this._section) {
+      const section = this._section;
+      links.push([section === "galleries" ? "Galleries" : "Playlists", () => this._openSection(section)]);
+    }
     if (this._playlist) {
       links.push([this._playlist.name, () => {
         if (this._canLeaveDraft()) {
@@ -458,20 +475,20 @@ class Bloomin8LibraryPanel extends LitElement {
       }]);
     }
     if (this._draft) links.push([this._playlist ? "Edit" : "New playlist", () => {
+      if (this._pickerChanges.size && !window.confirm("Discard photo selection?")) return;
       this._closeGallery();
-      this._adding = false;
+      this._closePicker();
     }]);
     if (this._adding) links.push(["Add images"]);
     if (this._gallery) links.push([this._gallery]);
-    const ancestors = links.slice(0, -2);
-    const breadcrumb = ([name, go]) => go
-      ? html`<button ?disabled=${this._busy} @click=${go}>${name}</button>`
-      : html`<span aria-current="page">${name}</span>`;
+    const current = links.pop()[0];
+    const parent = links.pop();
+    const breadcrumb = ([name, go]) => html`<button ?disabled=${this._busy} @click=${go}>${name}</button>`;
     return html`
-      <nav class="breadcrumbs breadcrumb-toolbar" aria-label="Breadcrumb">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
         <ol>
-          ${ancestors.map((link) => html`<li class="breadcrumb-ancestor">${breadcrumb(link)}</li>`)}
-          ${ancestors.length ? html`
+          ${links.map((link) => html`<li class="breadcrumb-ancestor">${breadcrumb(link)}</li>`)}
+          ${links.length ? html`
             <li class="breadcrumb-overflow">
               <details class="overflow" @focusout=${(event) => {
                 const details = event.currentTarget;
@@ -485,7 +502,7 @@ class Bloomin8LibraryPanel extends LitElement {
               }}>
                 <summary aria-label="Earlier breadcrumbs">…</summary>
                 <div class="overflow-items">
-                  ${ancestors.map(([name, go]) => html`
+                  ${links.map(([name, go]) => html`
                     <button ?disabled=${this._busy} @click=${(event) => {
                       const details = event.currentTarget.closest("details");
                       details.querySelector("summary").focus();
@@ -495,7 +512,8 @@ class Bloomin8LibraryPanel extends LitElement {
                 </div>
               </details>
             </li>` : nothing}
-          ${links.slice(-2).map((link) => html`<li>${breadcrumb(link)}</li>`)}
+          <li>${breadcrumb(parent)}</li>
+          <li><span aria-current="page">${current}</span></li>
         </ol>
       </nav>`;
   }
@@ -509,24 +527,20 @@ class Bloomin8LibraryPanel extends LitElement {
           <p>Syncing galleries, photo previews, and playlists…</p>
         </div>
       </main>` : html`
-      <header class="page-header">
-        <button class="menu" aria-label="Open sidebar" ?hidden=${!this.narrow}
-          @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>
-          <span aria-hidden="true">☰</span>
-        </button>
-        <h1>BLOOMIN8</h1>
-        ${this._frameId ? html`
-          <wa-button class="refresh" size="small" appearance="outlined" ?disabled=${this._busy}
-            @click=${this._refresh}>Refresh library</wa-button>` : nothing}
-      </header>
-      ${this._frameId ? html`
-        ${this._breadcrumbs()}
-        <nav class="tabs" aria-label="Frame library">
-          <button aria-pressed=${this._tab === "galleries"} ?disabled=${this._busy}
-            @click=${() => this._openTab("galleries")}>Galleries</button>
-          <button aria-pressed=${this._tab === "playlists"} ?disabled=${this._busy}
-            @click=${() => this._openTab("playlists")}>Playlists</button>
-        </nav>` : nothing}
+      ${this.narrow || this._frameId ? html`
+        <header class="breadcrumb-toolbar">
+          <button class="menu" aria-label="Open sidebar" ?hidden=${!this.narrow}
+            @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>
+            <span aria-hidden="true">☰</span>
+          </button>
+          ${this._frameId ? html`
+            ${this._breadcrumbs()}
+            <button class="refresh" aria-label="Refresh library" title="Refresh library"
+              ?disabled=${this._busy} @click=${this._refresh}>
+              <span class="refresh-label">Refresh library</span>
+              <span class="refresh-icon" aria-hidden="true">↻</span>
+            </button>` : nothing}
+        </header>` : nothing}
       <main aria-busy=${Boolean(this._busy)}>
         ${this._error && !this._previewImage && !this._uploadDraft
           ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
@@ -550,7 +564,16 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _renderPage() {
-    if (this._tab === "galleries") return this._gallery ? this._renderGallery() : this._renderGalleries();
+    if (!this._section) return html`
+      <div class="collections">
+        <button ?disabled=${this._busy} @click=${() => this._openSection("galleries")}>
+          Galleries<span aria-hidden="true">›</span>
+        </button>
+        <button ?disabled=${this._busy} @click=${() => this._openSection("playlists")}>
+          Playlists<span aria-hidden="true">›</span>
+        </button>
+      </div>`;
+    if (this._section === "galleries") return this._gallery ? this._renderGallery() : this._renderGalleries();
     if (this._adding) return this._renderPicker();
     if (this._draft) return this._renderEditor();
     return this._playlist ? this._renderPlaylist() : this._renderPlaylists();
@@ -682,22 +705,24 @@ class Bloomin8LibraryPanel extends LitElement {
     const images = this._pickerFilter
       ? this._images.filter(({ path }) => path.split("/")[2] === this._pickerFilter)
       : this._images;
+    const action = [...this._pickerChanges.values()].includes(null) ? "Apply" : "Add";
     return html`
-      <section>
-        <div class="section-header">
-          <h2>Add photos</h2>
-          <div class="actions">
-            <select aria-label="Filter by gallery" .value=${this._pickerFilter}
+      <div class="section-header">
+        <h2>Add photos</h2>
+        <div class="actions">
+          ${this._pickerChanges.size ? html`
+            <wa-button size="small" ?disabled=${this._busy} @click=${this._applyPicker}>${action}</wa-button>
+          ` : html`
+            <select aria-label="Filter by gallery" ?disabled=${this._busy}
               @change=${(e) => { this._pickerFilter = e.target.value; }}>
-              <option value="">All galleries</option>
-              ${this._galleries.map((name) => html`<option value=${name}>${name}</option>`)}
+              <option value="" .selected=${!this._pickerFilter}>All galleries</option>
+              ${this._galleries.map((name) => html`
+                <option value=${name} .selected=${name === this._pickerFilter}>${name}</option>`)}
             </select>
-            <wa-button size="small" @click=${() => { this._adding = false; }}>Done</wa-button>
-          </div>
+            <wa-button size="small" ?disabled=${this._busy} @click=${this._closePicker}>Done</wa-button>`}
         </div>
-        <p class="message" role="status">${this._draft.items.length} photos in playlist</p>
-        ${this._renderImages(images, "picker")}
-      </section>`;
+      </div>
+      ${this._renderImages(images, "picker")}`;
   }
 
   _thumbnail(image) {
@@ -711,6 +736,12 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderImages(images, mode) {
     if (!images.length) return html`<p class="empty">No photos.</p>`;
     const picked = mode === "picker" ? new Set(this._draft.items.map(({ name }) => name)) : undefined;
+    if (picked) {
+      for (const [path, item] of this._pickerChanges) {
+        if (item) picked.add(path);
+        else picked.delete(path);
+      }
+    }
     return html`
       <div class="image-grid">
         ${images.map((image, index) => {
