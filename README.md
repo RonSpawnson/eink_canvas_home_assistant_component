@@ -32,7 +32,7 @@ Home Assistant identifies the frame by its Bluetooth address, so changing its IP
 
 The device info panel shows the frame manufacturer, model family, firmware version, board model, and serial number when available. The media player shows the current image filename as its media title. Battery appears under Diagnostics.
 
-The media browser lists frame galleries alongside Home Assistant Media.
+The media browser lists frame galleries alongside Home Assistant Media. Playing an image entity displays its current snapshot. Processed uploads support the 28.5-inch frame at 2160 × 3060 pixels.
 
 ## Upstream progress
 

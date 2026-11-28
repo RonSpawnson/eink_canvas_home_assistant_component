@@ -48,6 +48,31 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             api.show_next.assert_awaited_once_with()
             hass.services.async_call.assert_not_called()
 
+    async def test_play_image_entity_uses_a_snapshot(self):
+        entry = Mock()
+        entry.runtime_data.api_client = AsyncMock()
+        entry.runtime_data.coordinator = AsyncMock()
+        player = EinkDisplayMediaPlayer(Mock(), Mock(), entry, "host", "Frame")
+        player._screen_width, player._screen_height = 1200, 1600
+        media_id = "media-source://image/image.front_door"
+        with (
+            patch.object(integration.media_source, "async_get_media_image",
+                         return_value=SimpleNamespace(content=b"snapshot")) as snapshot,
+            patch.object(integration.media_source, "async_resolve_media") as resolve,
+            patch.object(player, "_process_image", new_callable=AsyncMock, return_value=b"jpeg") as process,
+        ):
+            await player.async_play_media("image", media_id)
+        snapshot.assert_awaited_once_with(player.hass, media_id)
+        resolve.assert_not_awaited()
+        process.assert_awaited_once_with(b"snapshot")
+        entry.runtime_data.api_client.show_image_by_name.assert_awaited_once()
+
+    def test_large_panel_upload_resolution(self):
+        for dimensions in ((2160, 3060), (3060, 2160)):
+            self.assertEqual(integration._snap_to_supported_sizes(*dimensions), (2160, 3060))
+        self.assertEqual(integration._snap_to_supported_sizes(800, 480), (480, 800))
+        self.assertEqual(integration._snap_to_supported_sizes(0, 0), (1200, 1600))
+
     async def test_dashboard_artwork_leaves_sleeping_frame_asleep(self):
         api = AsyncMock()
         entry = Mock()

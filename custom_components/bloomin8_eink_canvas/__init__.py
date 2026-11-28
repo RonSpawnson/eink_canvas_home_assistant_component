@@ -536,6 +536,8 @@ def _snap_to_supported_sizes(width: int, height: int) -> tuple[int, int]:
     h = int(height or 0)
     if w <= 0 or h <= 0:
         return 1200, 1600
+    if sorted((w, h)) == [2160, 3060]:
+        return 2160, 3060
     if max(w, h) <= 900:
         return 480, 800
     return 1200, 1600

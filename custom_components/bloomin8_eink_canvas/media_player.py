@@ -364,15 +364,6 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             # Add log
             _LOGGER.debug(f"Playing media: {media_id}")
 
-            # Handle media source resolution first
-            if media_source.is_media_source_id(media_id):
-                play_item = await media_source.async_resolve_media(
-                    self.hass, media_id, self.entity_id
-                )
-
-                media_id = async_process_play_media_url(self.hass, play_item.url)
-                _LOGGER.debug("Using media URL: %s", media_id)
-
             # Ensure we have screen resolution
             if self._screen_width is None or self._screen_height is None:
                 await runtime_data.coordinator.async_refresh_frame()
@@ -432,6 +423,15 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     async def _load_image_data(self, media_id: str) -> bytes | None:
         """Load image data from file or URL."""
+        if media_source.is_media_source_id(media_id):
+            snapshot = await media_source.async_get_media_image(self.hass, media_id)
+            if snapshot is not None:
+                return snapshot.content
+            item = await media_source.async_resolve_media(self.hass, media_id, self.entity_id)
+            if item.path is not None:
+                return await self.hass.async_add_executor_job(item.path.read_bytes)
+            media_id = async_process_play_media_url(self.hass, item.url)
+
         # Handle URL
         if not media_id.startswith("/"):
             session = async_get_clientsession(self.hass)

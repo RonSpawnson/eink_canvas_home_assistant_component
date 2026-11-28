@@ -7,6 +7,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Bug fixes
+- Play a still snapshot when a Home Assistant image entity is selected for display.
+- Preserve the 2160 × 3060 panel resolution when processing uploads for the 28.5-inch frame.
+
 ### Device identity
 - Use the Bluetooth address to keep the device and its entities stable across host changes. Existing host-based registrations migrate in place when the address is known.
 - Include local light and dark brand icons.
