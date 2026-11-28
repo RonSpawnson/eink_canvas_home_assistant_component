@@ -73,7 +73,7 @@ The media browser lists frame galleries alongside Home Assistant Media.
 
 Home Assistant caches the current artwork in memory. Dashboard artwork requests can fetch the image while the frame is awake. If it is asleep, Home Assistant uses a cached copy for the same image when available.
 
-Home Assistant checks for device info at startup and after actions that change what the frame displays. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
+At startup, Home Assistant shows cached readings first, then checks Wi-Fi once in the background without waking the frame. Actions that change the display also refresh device info. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
 
 An on-demand refresh wakes a sleeping frame through a Bluetooth proxy when available. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
 

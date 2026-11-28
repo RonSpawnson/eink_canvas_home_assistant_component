@@ -195,7 +195,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     # Load cached data from disk first (survives HA restarts).
     await coordinator.async_load_cached_data()
     _register_frame(coordinator.data or {})
-    await coordinator.async_refresh()
 
     # Register services (only once, on first entry)
     if not hass.services.has_service(DOMAIN, "update_settings"):
@@ -203,6 +202,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_create_background_task(
+        hass, coordinator.async_refresh(), "BLOOMIN8 startup refresh", eager_start=False
+    )
 
     return True
 

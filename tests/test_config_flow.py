@@ -254,10 +254,44 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         )
         client.stop_notify.assert_awaited_once()
 
+    async def test_cached_setup_finishes_before_network_refresh(self):
+        hass = self.flow.hass
+        hass.data = {}
+        entry = Mock(entry_id="id", data={"host": HOST}, title="Kitchen")
+        coordinator = Mock(data=None)
+        release = asyncio.Event()
+        coordinator.async_refresh = AsyncMock(side_effect=release.wait)
+
+        async def load_cache():
+            coordinator.data = INFO
+
+        async def add_entities(*_):
+            self.assertEqual(entry.runtime_data.coordinator.data, INFO)
+            coordinator.async_refresh.assert_not_called()
+
+        coordinator.async_load_cached_data = load_cache
+        hass.config_entries.async_forward_entry_setups = add_entities
+        with (
+            patch.object(integration, "EinkCanvasApiClient"),
+            patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
+            patch.object(integration.dr, "async_get"),
+        ):
+            self.assertTrue(await integration.async_setup_entry(hass, entry))
+        entry.async_create_background_task.assert_called_once()
+        task = asyncio.create_task(entry.async_create_background_task.call_args.args[1])
+        await asyncio.sleep(0)
+        coordinator.async_refresh.assert_awaited_once()
+        self.assertFalse(task.done())
+        release.set()
+        await task
+
     async def test_existing_entry_learns_mac_on_first_update(self):
         hass = self.flow.hass
         hass.data = {}
-        entry = SimpleNamespace(entry_id="id", data={"host": HOST}, title="Kitchen")
+        entry = Mock(entry_id="id", data={"host": HOST}, title="Kitchen")
+        entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name, **kwargs: asyncio.create_task(coro)
+        )
         coordinator = Mock(data=None, async_load_cached_data=AsyncMock(), async_refresh=AsyncMock())
         hass.config_entries.async_forward_entry_setups = AsyncMock()
         with (
@@ -266,6 +300,8 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(integration.dr, "async_get") as registry,
         ):
             await integration.async_setup_entry(hass, entry)
+            await asyncio.sleep(0)
+            coordinator.async_refresh.assert_awaited_once()
             hass.config_entries.async_update_entry.assert_not_called()
             coordinator.data = INFO | {"board_model": "AB0128.5", "version": "0.3.1"}
             (listener,) = coordinator.async_add_listener.call_args.args

@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Startup
+- Show cached frame readings before checking Wi-Fi in the background.
+
 ### Scheduled wake updates
 - Refresh frame status during a scheduled image pull. All entities use one coordinator snapshot and keep their last readings when the frame sleeps.
 
