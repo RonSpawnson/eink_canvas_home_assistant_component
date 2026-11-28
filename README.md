@@ -74,7 +74,7 @@ Home Assistant caches the current artwork in memory. Dashboard artwork requests 
 
 At startup, Home Assistant shows cached readings first, then checks Wi-Fi once in the background without waking the frame. Actions that change the display also refresh device info. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
 
-By default, the **Connectivity** sensor starts using Bluetooth presence after a Home Assistant proxy first connects to the frame. Home Assistant remembers that connection across restarts. A sleeping frame can advertise while its Wi-Fi is off. If you move the frame out of proxy range, open the integration options and set **Use Bluetooth presence for connectivity** to **Never**. Select **Always** to use sightings before the first successful connection.
+By default, the **Connectivity** sensor starts using Bluetooth presence once Home Assistant discovers the frame over Bluetooth. If you set up the frame by IP first, Home Assistant matches a later Bluetooth discovery to the same entry by its Bluetooth address. Home Assistant remembers the sighting across restarts. A sleeping frame can advertise while its Wi-Fi is off. If you move the frame out of proxy range, open the integration options and set **Use Bluetooth presence for connectivity** to **Never**. Select **Always** to use sightings before the first sighting.
 
 An on-demand refresh wakes a sleeping frame through a Bluetooth proxy when available. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
 

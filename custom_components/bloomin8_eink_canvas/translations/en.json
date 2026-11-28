@@ -72,7 +72,7 @@
         },
         "bluetooth_presence": {
             "options": {
-                "auto": "After first successful Bluetooth connection",
+                "auto": "After first Bluetooth sighting",
                 "always": "Always",
                 "never": "Never"
             }

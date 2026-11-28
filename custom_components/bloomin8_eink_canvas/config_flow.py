@@ -129,7 +129,9 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not self._ble_address:
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(self._ble_address)
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(
+            updates={CONF_BLUETOOTH_REACHED: True}, reload_on_update=False
+        )
         self.context["title_placeholders"] = {
             "name": discovery_info.name or DEFAULT_NAME,
             "address": self._ble_address,
@@ -218,7 +220,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
-        if self._connected_address == frame.bt_mac_norm:
+        if (
+            frame.bt_mac_norm in self._bluetooth_addresses
+            or frame.bt_mac_norm == self._ble_address
+            or frame.bt_mac_norm == self._connected_address
+        ):
             data[CONF_BLUETOOTH_REACHED] = True
         existing = await self.async_set_unique_id(frame.bt_mac_norm, raise_on_progress=False)
         if existing and existing is not entry:

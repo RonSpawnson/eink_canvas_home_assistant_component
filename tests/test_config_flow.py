@@ -8,7 +8,8 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.components.bluetooth.match import BluetoothMatcherIndex
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.data_entry_flow import AbortFlow
 
 from custom_components import bloomin8_eink_canvas as integration
 from custom_components.bloomin8_eink_canvas import config_flow as flow
@@ -64,6 +65,35 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["data"], {"host": HOST, "name": "Kitchen", "mac_address": MAC})
         self.flow.async_set_unique_id.assert_awaited_once_with(MAC, raise_on_progress=False)
         self.wake.assert_not_awaited()
+
+    async def test_later_bluetooth_discovery_links_to_ip_entry(self):
+        result = await self.flow.async_step_manual({"host": HOST})
+        entry = Mock(
+            spec=ConfigEntry, data=result["data"], state=ConfigEntryState.LOADED, source="user"
+        )
+        self.assertNotIn("bluetooth_reached", entry.data)
+        entries = self.flow.hass.config_entries
+        entries.async_entry_for_domain_unique_id.side_effect = (
+            lambda domain, unique_id: entry if (domain, unique_id) == (integration.DOMAIN, MAC) else None
+        )
+        discovery = flow.EinkDisplayConfigFlow()
+        discovery.handler = integration.DOMAIN
+        discovery.hass = self.flow.hass
+        discovery.context = {"source": "bluetooth"}
+        discovery._async_in_progress = Mock(return_value=[])
+        advertisement = SimpleNamespace(
+            address=MAC, name="BLOOMIN8", manufacturer_data={}, service_uuids=[]
+        )
+        self.read.reset_mock()
+        with self.assertRaises(AbortFlow) as abort:
+            await discovery.async_step_bluetooth(advertisement)
+        self.assertEqual(abort.exception.reason, "already_configured")
+        entries.async_update_entry.assert_called_once_with(
+            entry, data={**entry.data, "bluetooth_reached": True}
+        )
+        entries.async_schedule_reload.assert_not_called()
+        self.wake.assert_not_awaited()
+        self.read.assert_not_awaited()
 
     async def test_bluetooth_card_reads_ip_before_connecting(self):
         advertisement = SimpleNamespace(
