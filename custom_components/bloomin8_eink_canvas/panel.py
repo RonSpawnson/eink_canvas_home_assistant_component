@@ -9,7 +9,7 @@ import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import KEY_HASS, HomeAssistantView, StaticPathConfig, require_admin
 from homeassistant.components.media_player import MediaPlayerEntity
-from homeassistant.components.media_player.const import DATA_COMPONENT, MediaType
+from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -18,6 +18,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from . import RuntimeData, _get_screen_resolution, _sanitize_filename, _to_jpeg_bytes
 from .const import DOMAIN
+from .library import PREVIEW_MEDIA_TYPE, FrameLibrary, is_path_segment
 
 _PANEL_PATH = "bloomin8"
 _ASSET_URL = f"/{DOMAIN}_panel"
@@ -27,12 +28,7 @@ _NAME = vol.All(str, vol.Strip, vol.Length(min=1))
 
 
 def _segment(value: str) -> str:
-    if (
-        not isinstance(value, str)
-        or not value
-        or value in (".", "..")
-        or any(char in value for char in "/\\%?#\x00")
-    ):
+    if not is_path_segment(value):
         raise vol.Invalid("Expected a gallery name or image filename")
     return value
 
@@ -78,7 +74,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
     )
     hass.data[_MODULE_URL] = f"{_ASSET_URL}/panel.js?v={revision}"
     hass.http.register_view(PanelImageUploadView)
-    for command in (_ws_frames, _ws_galleries, _ws_playlists, _ws_update):
+    for command in (_ws_frames, _ws_galleries, _ws_playlists, _ws_refresh, _ws_update):
         websocket_api.async_register_command(hass, command)
 
 
@@ -107,13 +103,20 @@ def _frame(hass: HomeAssistant, entry_id: str) -> RuntimeData:
     return runtime
 
 
-def _image(path: str, player: MediaPlayerEntity | None) -> dict:
+def _library(runtime: RuntimeData) -> FrameLibrary:
+    if runtime.library is None:
+        raise HomeAssistantError("The frame's library is unavailable.")
+    return runtime.library
+
+
+def _image(path: str, player: MediaPlayerEntity | None, library: FrameLibrary) -> dict:
+    preview = library.image(path).get("preview")
     return {
         "name": path.rsplit("/", 1)[1],
         "path": path,
         "thumbnail": (
-            player.get_browse_image_url(MediaType.IMAGE, path, media_image_id=path)
-            if player is not None
+            player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
+            if player is not None and preview
             else None
         ),
     }
@@ -151,8 +154,7 @@ def _ws_frames(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
         vol.Required("type"): f"{DOMAIN}/galleries",
         **_ENTRY,
         vol.Optional("name"): _GALLERY,
-        vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
-        vol.Optional("cursor"): str,
+        vol.Optional("all_images"): bool,
     }
 )
 @websocket_api.async_response
@@ -160,35 +162,20 @@ async def _ws_galleries(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     entry_id = msg["entry_id"]
-    api = _frame(hass, entry_id).api_client
-    if "name" not in msg:
-        galleries = await api.get_galleries()
-        if galleries is None:
-            raise HomeAssistantError("Could not load galleries from the frame.")
-        connection.send_result(msg["id"], galleries)
+    library = _library(_frame(hass, entry_id))
+    if "name" not in msg and not msg.get("all_images"):
+        connection.send_result(msg["id"], [{"name": name} for name in library.galleries])
         return
 
-    gallery, offset, cursor = msg["name"], msg["offset"], msg.get("cursor")
-    page = await api.get_gallery_images(gallery, offset, 24, full=True, cursor=cursor)
-    if page is None:
-        raise HomeAssistantError("Could not load images from this gallery.")
+    galleries = library.galleries if msg.get("all_images") else [msg["name"]]
     player = _media_player(hass, entry_id)
-    images = []
-    for item in page["data"]:
-        try:
-            name = _segment(item["name"])
-        except (KeyError, TypeError, vol.Invalid):
-            continue
-        images.append(_image(f"/gallerys/{gallery}/{name}", player))
-
-    next_page = None
-    next_offset = offset + len(page["data"])
-    if next_cursor := page.get("cursor_next"):
-        if page.get("more") and next_cursor != cursor:
-            next_page = {"cursor": next_cursor, "offset": next_offset}
-    elif page["data"] and next_offset < (page.get("total") or 0):
-        next_page = {"offset": next_offset}
-    connection.send_result(msg["id"], {"images": images, "next_page": next_page})
+    connection.send_result(msg["id"], {
+        "images": [
+            _image(f"/gallerys/{gallery}/{name}", player, library)
+            for gallery in galleries
+            for name in library.galleries.get(gallery, {})
+        ],
+    })
 
 
 @websocket_api.require_admin
@@ -197,7 +184,6 @@ async def _ws_galleries(
         vol.Required("type"): f"{DOMAIN}/playlists",
         **_ENTRY,
         vol.Optional("name"): _NAME,
-        vol.Optional("refresh", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -205,17 +191,16 @@ async def _ws_playlists(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     entry_id = msg["entry_id"]
-    coordinator = _frame(hass, entry_id).coordinator
+    runtime = _frame(hass, entry_id)
+    coordinator = runtime.coordinator
     if "name" not in msg:
-        playlists = await coordinator.async_list_playlists(use_cache=not msg["refresh"])
-        if playlists is None:
-            raise HomeAssistantError("Could not load playlists from the frame.")
-        connection.send_result(msg["id"], playlists)
+        connection.send_result(msg["id"], coordinator.cached_playlists())
         return
 
-    playlist = await coordinator.async_get_playlist(msg["name"], use_cache=not msg["refresh"])
+    playlist = coordinator.cached_playlist(msg["name"])
     if playlist is None:
-        raise HomeAssistantError("Could not load this playlist from the frame.")
+        raise HomeAssistantError("Refresh the library to load this playlist.")
+    library = _library(runtime)
     player = _media_player(hass, entry_id)
     items = []
     for item in playlist["list"]:
@@ -227,8 +212,20 @@ async def _ws_playlists(
             # Keep entries visible if the frame returns an unsupported path.
             items.append(item)
         else:
-            items.append(item | _image(path, player) | {"name": path})
+            items.append(item | _image(path, player, library) | {"name": path})
     connection.send_result(msg["id"], playlist | {"list": items})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/library/refresh", **_ENTRY})
+@websocket_api.async_response
+async def _ws_refresh(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    runtime = _frame(hass, msg["entry_id"])
+    missing_previews = await _library(runtime).async_refresh()
+    await runtime.coordinator.async_refresh_playlists()
+    connection.send_result(msg["id"], {"missing_previews": missing_previews})
 
 
 @websocket_api.require_admin
@@ -244,6 +241,10 @@ async def _ws_playlists(
             {
                 vol.Required("operation"): vol.In(("show_image", "delete_image")),
                 vol.Required("path"): _IMAGE_PATH,
+            },
+            {
+                vol.Required("operation"): "delete_images",
+                vol.Required("paths"): vol.All([_IMAGE_PATH], vol.Length(min=1)),
             },
             {
                 vol.Required("operation"): vol.In(("show_playlist", "delete_playlist")),
@@ -262,12 +263,16 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
     operation = update["operation"]
     match operation:
         case "create_gallery":
-            success = await api.create_gallery(update["name"])
+            success = await _library(runtime).async_create_gallery(update["name"])
         case "delete_gallery":
-            success = await api.delete_gallery(update["name"])
+            success = await _library(runtime).async_delete_gallery(update["name"])
         case "delete_image":
-            _, _, gallery, filename = update["path"].split("/")
-            success = await api.delete_image(filename, gallery=gallery)
+            result = await _library(runtime).async_delete_images([update["path"]])
+            success = not result["failed"]
+        case "delete_images":
+            result = await _library(runtime).async_delete_images(update["paths"])
+            connection.send_result(msg["id"], result)
+            return
         case "show_image":
             success = await api.show_image(update["path"])
         case "save_playlist":
@@ -321,8 +326,8 @@ class PanelImageUploadView(HomeAssistantView):
             )
         except (OSError, ValueError) as err:
             raise web.HTTPBadRequest(text="Could not read this image file.") from err
-        path = await runtime.api_client.upload_image(
-            jpeg, _sanitize_filename(image.filename), gallery=gallery, show_now=False
+        path = await _library(runtime).async_upload_image(
+            jpeg, _sanitize_filename(image.filename), gallery
         )
         if not path:
             raise web.HTTPBadGateway(text="The frame could not upload the image.")

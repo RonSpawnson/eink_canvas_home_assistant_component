@@ -28,6 +28,7 @@ from homeassistant.components.media_player.browse_media import async_process_pla
 from homeassistant.exceptions import HomeAssistantError
 
 from .thumbnail_utils import BytesLruTtlCache, guess_image_content_type
+from .library import PREVIEW_MEDIA_TYPE
 
 from .const import (
     DOMAIN,
@@ -283,7 +284,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         media_content_type: str,
         media_content_id: str,
         media_image_id: str | None = None,
-    ) -> tuple[bytes, str] | None:
+    ) -> tuple[bytes | None, str | None] | None:
         """Return bytes for a browse-media thumbnail.
 
         Home Assistant will serve this through a proxy endpoint.
@@ -297,6 +298,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         image_path = media_image_id or media_content_id
         if not image_path or not isinstance(image_path, str):
             return None
+
+        if media_content_type == PREVIEW_MEDIA_TYPE:
+            library = self._config_entry.runtime_data.library
+            preview = await library.async_get_preview(image_path) if library else None
+            return (preview, "image/jpeg") if preview else (None, None)
 
         # Only accept absolute device paths and scope to gallery images.
         # NOTE: We intentionally do not accept URLs.
@@ -736,7 +742,13 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     async def _browse_root(self) -> BrowseMedia:
         """Browse root level - show device galleries and local media."""
-        galleries = await self._config_entry.runtime_data.api_client.get_galleries() or []
+        runtime = self._config_entry.runtime_data
+        library = runtime.library
+        if library is not None and library.synced:
+            names = library.galleries
+        else:
+            galleries = await runtime.api_client.get_galleries() or []
+            names = [gallery["name"] for gallery in galleries if gallery.get("name")]
         children = [
             BrowseMedia(
                 title=_gallery_title(name),
@@ -746,8 +758,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 can_play=False,
                 can_expand=True,
             )
-            for gallery in galleries
-            if (name := gallery.get("name"))
+            for name in names
         ]
         children.extend(
             BrowseMedia(
@@ -773,13 +784,15 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     async def _browse_gallery_images(self, gallery_name: str) -> BrowseMedia:
         """Browse images in a specific gallery."""
         runtime_data = self._config_entry.runtime_data
-        api_client = runtime_data.api_client
-
-        gallery_data = await api_client.get_gallery_images(gallery_name) or {}
-        children = []
-        for image in gallery_data.get("data", []):
-            name = image.get("name", "")
-            children.append(self._browse_frame_image(f"/gallerys/{gallery_name}/{name}", name))
+        library = runtime_data.library
+        if library is not None and library.synced:
+            names = library.galleries.get(gallery_name, {})
+        else:
+            gallery_data = await runtime_data.api_client.get_gallery_images(gallery_name) or {}
+            names = [image.get("name", "") for image in gallery_data.get("data", [])]
+        children = [
+            self._browse_frame_image(f"/gallerys/{gallery_name}/{name}", name) for name in names
+        ]
         return BrowseMedia(
             title=_gallery_title(gallery_name),
             media_class=MediaClass.DIRECTORY,
@@ -817,6 +830,15 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     def _browse_frame_image(self, path: str, title: str) -> BrowseMedia:
         # Proxy thumbnails so remote clients can browse through Home Assistant.
+        library = self._config_entry.runtime_data.library
+        if library is not None and library.synced:
+            preview = library.image(path).get("preview")
+            thumbnail = (
+                self.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
+                if preview else None
+            )
+        else:
+            thumbnail = self.get_browse_image_url(MediaType.IMAGE, path, media_image_id=path)
         return BrowseMedia(
             title=title,
             media_class=MediaClass.IMAGE,
@@ -824,5 +846,5 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             media_content_id=path,
             can_play=True,
             can_expand=False,
-            thumbnail=self.get_browse_image_url(MediaType.IMAGE, path, media_image_id=path),
+            thumbnail=thumbnail,
         )

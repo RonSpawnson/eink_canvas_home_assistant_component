@@ -27,6 +27,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -175,6 +176,33 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             self._playlists_updated_at = time.time()
             self._store.async_delay_save(self._cache_contents, 1)
             return playlists
+
+    def cached_playlists(self) -> list[dict[str, Any]]:
+        cached = self._playlists or {}
+        return [
+            *cached.values(),
+            *({"name": name} for name in self._playlist_details if name not in cached),
+        ]
+
+    def cached_playlist(self, name: str) -> dict[str, Any] | None:
+        return self._playlist_details.get(name)
+
+    async def async_refresh_playlists(self) -> None:
+        async with self._playlist_lock:
+            playlists = await self._api.get_playlists(wake=False)
+            if playlists is None:
+                raise HomeAssistantError("Could not read the frame's playlists.")
+            details = {}
+            for item in playlists:
+                name = item["name"]
+                definition = await self._api.get_playlist(name, wake=False)
+                if definition is None:
+                    raise HomeAssistantError(f"Could not read playlist {name}.")
+                details[name] = definition
+            self._playlists = {item["name"]: item for item in playlists}
+            self._playlist_details = details
+            self._playlists_updated_at = time.time()
+            self._store.async_delay_save(self._cache_contents, 1)
 
     async def async_get_playlist(
         self, name: str, *, use_cache: bool = False

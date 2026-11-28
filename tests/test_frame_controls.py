@@ -69,6 +69,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
 
     async def test_browse_and_play_frame_playlist(self):
         entry = Mock()
+        entry.runtime_data.library = None
         api = entry.runtime_data.api_client = AsyncMock()
         coordinator = entry.runtime_data.coordinator = AsyncMock()
         player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "host", "Frame")

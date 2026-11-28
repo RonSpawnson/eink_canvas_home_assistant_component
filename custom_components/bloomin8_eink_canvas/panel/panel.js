@@ -3,6 +3,7 @@ import "https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.1.0/dist-cdn/compo
 
 const DOMAIN = "bloomin8_eink_canvas";
 const NEXT_TRACK = 32;
+const DEFAULT_DURATION = 3 * 60 * 60;
 const stylesheet = new URL("./panel.css", import.meta.url);
 stylesheet.search = new URL(import.meta.url).search;
 const theme = document.createElement("link");
@@ -22,13 +23,18 @@ class Bloomin8LibraryPanel extends LitElement {
     _galleries: { state: true },
     _gallery: { state: true },
     _images: { state: true },
-    _nextPage: { state: true },
+    _playlist: { state: true },
     _playlists: { state: true },
     _draft: { state: true },
     _dirty: { state: true },
     _adding: { state: true },
+    _pickerFilter: { state: true },
     _dropIndex: { state: true },
     _canAdvance: { state: true },
+    _lastFrame: { state: true },
+    _deleting: { state: true },
+    _selectedImages: { state: true },
+    _syncing: { state: true },
   };
 
   constructor() {
@@ -38,6 +44,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._galleries = [];
     this._images = [];
     this._playlists = [];
+    this._selectedImages = new Set();
   }
 
   set hass(hass) {
@@ -59,8 +66,15 @@ class Bloomin8LibraryPanel extends LitElement {
     this._initialized = true;
     this._run(async () => {
       this._frames = await this._hass.callWS({ type: `${DOMAIN}/frames` });
-      if (this._frames.length) await this._selectFrame(this._frames[0].id);
+      try {
+        this._lastFrame = localStorage.getItem(this._storageKey);
+      } catch {}
+      if (this._frames.length === 1) await this._selectFrame(this._frames[0].id);
     });
+  }
+
+  get _storageKey() {
+    return `${DOMAIN}.lastFrame.${this._hass.user?.id ?? "default"}`;
   }
 
   _call(command, fields = {}) {
@@ -95,15 +109,18 @@ class Bloomin8LibraryPanel extends LitElement {
 
   async _selectFrame(id) {
     this._frameId = id;
+    this._lastFrame = id;
+    try {
+      localStorage.setItem(this._storageKey, id);
+    } catch {}
+    this._tab = "galleries";
     this._updateNextTrack();
     this._galleries = [];
     this._playlists = [];
-    this._gallery = undefined;
-    this._images = [];
-    this._nextPage = undefined;
+    this._playlist = undefined;
+    this._closeGallery();
     this._closeDraft();
-    if (this._tab === "galleries") await this._loadGalleries();
-    else await this._loadPlaylists();
+    await Promise.all([this._loadGalleries(), this._loadPlaylists()]);
   }
 
   _updateNextTrack() {
@@ -112,46 +129,48 @@ class Bloomin8LibraryPanel extends LitElement {
     this._canAdvance = Boolean(player?.attributes.supported_features & NEXT_TRACK);
   }
 
-  _switchFrame(event) {
-    const select = event.target;
-    if (this._canLeaveDraft()) this._run(() => this._selectFrame(select.value));
-    else select.value = this._frameId;
+  _framesPage() {
+    if (!this._canLeaveDraft()) return;
+    this._frameId = undefined;
+    this._playlist = undefined;
+    this._closeGallery();
+    this._closeDraft();
   }
 
   _openTab(tab) {
-    if (tab === this._tab) return;
-    this._run(async () => {
-      this._tab = tab;
-      if (tab === "galleries" && !this._galleries.length) await this._loadGalleries();
-      if (tab === "playlists" && !this._playlists.length) await this._loadPlaylists();
-    });
+    if (!this._canLeaveDraft()) return;
+    this._tab = tab;
+    this._playlist = undefined;
+    this._closeGallery();
+    this._closeDraft();
   }
 
-  async _loadGalleries({ select } = {}) {
+  _back() {
+    if (this._gallery) this._closeGallery();
+    else if (this._adding) this._adding = false;
+    else if (this._draft) {
+      if (this._canLeaveDraft()) this._closeDraft();
+    } else if (this._playlist) this._playlist = undefined;
+    else this._framesPage();
+  }
+
+  _closeGallery() {
+    this._gallery = undefined;
+    this._images = [];
+    this._deleting = false;
+    this._selectedImages = new Set();
+  }
+
+  async _loadGalleries() {
     const galleries = await this._call("galleries");
-    const previous = this._galleries;
     this._galleries = galleries.map(({ name }) => name);
-    if (select && !this._galleries.includes(select)) {
-      select = this._galleries.find((name) => !previous.includes(name));
-    }
-    const gallery = [select, this._gallery, "default"].find((name) =>
-      this._galleries.includes(name)
-    ) ?? this._galleries[0];
-    await this._openGallery(gallery);
   }
 
   async _openGallery(gallery) {
+    const { images } = await this._call("galleries", { name: gallery });
+    this._closeGallery();
     this._gallery = gallery;
-    this._images = [];
-    this._nextPage = undefined;
-    if (gallery) await this._loadImages();
-  }
-
-  async _loadImages(page = {}) {
-    const result = await this._call("galleries", { name: this._gallery, ...page });
-    const alreadyLoaded = new Set(this._images.map(({ path }) => path));
-    this._images = [...this._images, ...result.images.filter(({ path }) => !alreadyLoaded.has(path))];
-    this._nextPage = result.next_page;
+    this._images = images;
   }
 
   _createGallery(event) {
@@ -162,7 +181,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._run(async () => {
       await this._update("create_gallery", { name });
       form.reset();
-      await this._loadGalleries({ select: name });
+      await this._loadGalleries();
       this._notice = "Gallery created.";
     });
   }
@@ -172,16 +191,19 @@ class Bloomin8LibraryPanel extends LitElement {
     if (!window.confirm(`Delete “${name}” and all its image files?`)) return;
     this._run(async () => {
       await this._update("delete_gallery", { name });
+      this._closeGallery();
       await this._loadGalleries();
       this._notice = "Gallery deleted.";
     });
   }
 
   _upload(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    if (!data.get("image")?.size) return;
+    const input = event.currentTarget;
+    const file = input.files[0];
+    input.value = "";
+    if (!file?.size) return;
+    const data = new FormData();
+    data.set("image", file);
     data.set("gallery", this._gallery);
     this._run(async () => {
       const response = await this._hass.fetchWithAuth(
@@ -189,31 +211,41 @@ class Bloomin8LibraryPanel extends LitElement {
         { method: "POST", body: data }
       );
       if (!response.ok) throw new Error(await response.text() || "The upload failed.");
-      form.reset();
-      this._notice = "Image uploaded.";
       await this._openGallery(this._gallery);
+      this._notice = "Image uploaded.";
     });
   }
 
-  _deleteImage(image) {
-    if (!window.confirm(`Delete “${image.name}” from the frame?`)) return;
+  _selectImage(path, selected) {
+    const paths = new Set(this._selectedImages);
+    if (selected) paths.add(path);
+    else paths.delete(path);
+    this._selectedImages = paths;
+  }
+
+  _deleteImages() {
+    const paths = [...this._selectedImages];
+    const label = paths.length === 1 ? "this image file" : `${paths.length} image files`;
+    if (!paths.length || !window.confirm(`Delete ${label} from the frame? This also affects playlists that use the images.`)) return;
     this._run(async () => {
-      await this._update("delete_image", { path: image.path });
-      this._images = this._images.filter(({ path }) => path !== image.path);
-      this._notice = "Image deleted.";
+      const { deleted, failed } = await this._update("delete_images", { paths });
+      const removed = new Set(deleted);
+      this._images = this._images.filter(({ path }) => !removed.has(path));
+      this._selectedImages = new Set(failed);
+      this._deleting = Boolean(failed.length);
+      if (deleted.length) this._notice = deleted.length === 1 ? "Image deleted." : `${deleted.length} images deleted.`;
+      if (failed.length) this._error = `The frame could not delete ${failed.length} selected files.`;
     });
   }
 
-  async _loadPlaylists(refresh = false) {
-    const playlists = await this._call("playlists", { refresh });
+  async _loadPlaylists() {
+    const playlists = await this._call("playlists");
     this._playlists = playlists.map(({ name }) => name);
   }
 
   _openPlaylist(name) {
-    if (!this._canLeaveDraft()) return;
     this._run(async () => {
-      const playlist = await this._call("playlists", { name });
-      this._editPlaylist(playlist, name);
+      this._playlist = await this._call("playlists", { name });
     });
   }
 
@@ -248,15 +280,21 @@ class Bloomin8LibraryPanel extends LitElement {
 
   _addImages() {
     this._run(async () => {
-      if (!this._galleries.length) await this._loadGalleries();
-      else if (this._gallery && !this._images.length) await this._openGallery(this._gallery);
+      await this._loadPickerImages();
+      this._pickerFilter = "";
       this._adding = true;
     });
   }
 
+  async _loadPickerImages() {
+    const { images } = await this._call("galleries", { all_images: true });
+    this._images = images;
+    if (!this._galleries.includes(this._pickerFilter)) this._pickerFilter = "";
+  }
+
   _addItem(image) {
     this._changeDraft({
-      items: [...this._draft.items, { ...image, name: image.path, duration: 60, time: "00:00:00" }],
+      items: [...this._draft.items, { ...image, name: image.path, duration: DEFAULT_DURATION, time: "00:00:00" }],
     });
   }
 
@@ -305,26 +343,26 @@ class Bloomin8LibraryPanel extends LitElement {
       type: draft.type,
       list: draft.items.map((item) => draft.type === "time"
         ? { name: item.name, time: item.time || "00:00:00" }
-        : { name: item.name, duration: item.duration ?? 60 }),
+        : { name: item.name, duration: item.duration ?? DEFAULT_DURATION }),
     };
     if (draft.type === "time" && draft.time_offset !== "") {
       playlist.time_offset = Number(draft.time_offset);
     }
     this._run(async () => {
       await this._update("save_playlist", { playlist });
-      this._draft = { ...draft, name, originalName: name };
-      this._dirty = false;
-      this._notice = "Playlist saved.";
+      this._playlist = { ...playlist, list: draft.items };
+      this._closeDraft();
       await this._loadPlaylists();
+      this._notice = "Playlist saved.";
     });
   }
 
   _deletePlaylist() {
-    const name = this._draft.originalName;
+    const name = this._playlist.name;
     if (!window.confirm(`Delete playlist “${name}”?`)) return;
     this._run(async () => {
       await this._update("delete_playlist", { name });
-      this._closeDraft();
+      this._playlist = undefined;
       this._playlists = this._playlists.filter((playlist) => playlist !== name);
       this._notice = "Playlist deleted.";
     });
@@ -339,20 +377,61 @@ class Bloomin8LibraryPanel extends LitElement {
 
   _refresh() {
     this._run(async () => {
-      if (this._tab === "galleries") {
-        await this._loadGalleries();
-        return;
+      this._syncing = true;
+      let result;
+      try {
+        result = await this._call("library/refresh");
+      } finally {
+        this._syncing = false;
+        await Promise.all([this._loadGalleries(), this._loadPlaylists()]);
       }
-      await this._loadPlaylists(true);
-      const name = this._draft?.originalName;
-      if (!name || this._dirty) return;
-      if (this._playlists.includes(name)) {
-        const playlist = await this._call("playlists", { name, refresh: true });
-        this._editPlaylist(playlist, name);
-      } else {
-        this._closeDraft();
+      if (this._gallery) {
+        if (this._galleries.includes(this._gallery)) await this._openGallery(this._gallery);
+        else this._closeGallery();
       }
+      if (this._adding) await this._loadPickerImages();
+      if (this._playlist && !this._draft) {
+        const name = this._playlist.name;
+        this._playlist = this._playlists.includes(name)
+          ? await this._call("playlists", { name })
+          : undefined;
+      }
+      this._notice = "Library refreshed.";
+      if (result.missing_previews) this._error = `Could not cache ${result.missing_previews} photo previews. Refresh to try again.`;
     });
+  }
+
+  _breadcrumbs() {
+    const frame = this._frames.find(({ id }) => id === this._frameId);
+    const links = [
+      ["Frames", this._framesPage],
+      [frame.name, () => this._openTab(this._tab)],
+      [this._tab === "galleries" ? "Galleries" : "Playlists", () => this._openTab(this._tab)],
+    ];
+    if (this._playlist) {
+      links.push([this._playlist.name, () => {
+        if (this._canLeaveDraft()) {
+          this._closeGallery();
+          this._closeDraft();
+        }
+      }]);
+    }
+    if (this._draft) links.push([this._playlist ? "Edit" : "New playlist", () => {
+      this._closeGallery();
+      this._adding = false;
+    }]);
+    if (this._adding) links.push(["Add images"]);
+    if (this._gallery) links.push([this._gallery]);
+    return html`
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <ol>
+          ${links.map(([name, go], index) => html`
+            <li>${index === links.length - 1
+              ? html`<span aria-current="page">${name}</span>`
+              : html`<button ?disabled=${this._busy} @click=${go}>${name}</button>`}
+            </li>`)}
+        </ol>
+      </nav>`;
   }
 
   render() {
@@ -364,228 +443,286 @@ class Bloomin8LibraryPanel extends LitElement {
           <span aria-hidden="true">☰</span>
         </button>
         <h1>BLOOMIN8</h1>
-        ${this._frames.length ? html`
-          <div class="frame-picker">
-            <label for="frame">Frame</label>
-            <select id="frame" @change=${this._switchFrame} ?disabled=${this._busy}>
-              ${this._frames.map(({ id, name }) => html`
-                <option value=${id} ?selected=${id === this._frameId}>${name}</option>`)}
-            </select>
-          </div>
-        ` : nothing}
+        ${this._frameId ? html`
+          <wa-button class="refresh" size="small" appearance="outlined" ?disabled=${this._busy}
+            @click=${this._refresh}>Refresh library</wa-button>` : nothing}
       </header>
-      <main>
+      ${this._frameId ? html`
+        <nav class="tabs" aria-label="Frame library">
+          <button aria-pressed=${this._tab === "galleries"} ?disabled=${this._busy}
+            @click=${() => this._openTab("galleries")}>Galleries</button>
+          <button aria-pressed=${this._tab === "playlists"} ?disabled=${this._busy}
+            @click=${() => this._openTab("playlists")}>Playlists</button>
+        </nav>` : nothing}
+      <main aria-busy=${Boolean(this._busy)}>
         ${this._frameId ? html`
           <div class="navigation">
-            <nav aria-label="Frame library">
-              ${["galleries", "playlists"].map((tab) => html`
-                <button aria-pressed=${this._tab === tab} ?disabled=${this._busy}
-                  @click=${() => this._openTab(tab)}>${tab === "galleries" ? "Galleries" : "Playlists"}</button>`)}
-            </nav>
-            <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-              @click=${this._refresh}>Refresh</wa-button>
-          </div>
-        ` : nothing}
+            <button class="back" ?disabled=${this._busy} @click=${this._back}>← Back</button>
+            ${this._breadcrumbs()}
+          </div>` : nothing}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         ${this._notice ? html`<p class="message" role="status">${this._notice}</p>` : nothing}
-        ${this._busy ? html`<p class="loading" role="status">Contacting the frame…</p>` : nothing}
-        ${this._frameId
-          ? this._tab === "galleries" ? this._renderGalleries() : this._renderPlaylists()
-          : this._busy || this._error ? nothing : html`<p>No BLOOMIN8 frames are configured.</p>`}
-      </main>
-    `;
+        ${this._busy ? html`<p class="loading" role="status">${this._syncing
+          ? "Syncing galleries, photo previews, and playlists…"
+          : "Working…"}</p>` : nothing}
+        ${this._frameId ? this._renderPage() : this._renderFrames()}
+      </main>`;
+  }
+
+  _renderFrames() {
+    if (this._busy) return nothing;
+    return html`
+      <h2>Frames</h2>
+      ${this._frames.length ? html`
+        <div class="collections">
+          ${this._frames.map(({ id, name }) => html`
+            <button class=${id === this._lastFrame ? "recent" : ""}
+              @click=${() => this._run(() => this._selectFrame(id))}>${name}<span aria-hidden="true">›</span></button>`)}
+        </div>` : html`<p class="empty">No BLOOMIN8 frames are configured.</p>`}`;
+  }
+
+  _renderPage() {
+    if (this._tab === "galleries") return this._gallery ? this._renderGallery() : this._renderGalleries();
+    if (this._adding) return this._renderPicker();
+    if (this._draft) return this._renderEditor();
+    return this._playlist ? this._renderPlaylist() : this._renderPlaylists();
   }
 
   _renderGalleries() {
     return html`
-      <div class="workspace">
-        <aside>
-          <h2>Galleries</h2>
+      <section>
+        <h2>Galleries</h2>
+        ${this._galleries.length ? html`
           <div class="collections">
             ${this._galleries.map((name) => html`
-              <button aria-pressed=${name === this._gallery} ?disabled=${this._busy}
-                @click=${() => this._run(() => this._openGallery(name))}>${name}</button>`)}
-          </div>
-          <form class="create" @submit=${this._createGallery}>
-            <label for="gallery-name">Gallery name</label>
-            <input id="gallery-name" name="name" required ?disabled=${this._busy}>
-            <button type="submit" ?disabled=${this._busy}>Create gallery</button>
-          </form>
-        </aside>
-        <section>
-          ${this._gallery ? html`
-            <div class="section-header">
-              <h2>${this._gallery}</h2>
-              <wa-button size="small" variant="danger" appearance="plain" ?disabled=${this._busy}
-                @click=${this._deleteGallery}>Delete gallery</wa-button>
-            </div>
-            <form class="upload" @submit=${this._upload}>
-              <label for="upload-image">Add an image</label>
-              <input id="upload-image" name="image" type="file" accept="image/*" required ?disabled=${this._busy}>
-              <button type="submit" ?disabled=${this._busy}>Upload</button>
-            </form>
-            ${this._renderImages("gallery")}
-          ` : html`<p class="empty">Select or create a gallery.</p>`}
-        </section>
-      </div>
-    `;
+              <button ?disabled=${this._busy} @click=${() => this._run(() => this._openGallery(name))}>
+                ${name}<span aria-hidden="true">›</span>
+              </button>`)}
+          </div>` : html`<p class="empty">Select Refresh library to load galleries from the frame.</p>`}
+        <form class="create" @submit=${this._createGallery}>
+          <label for="gallery-name">Gallery name</label>
+          <input id="gallery-name" name="name" required ?disabled=${this._busy}>
+          <button type="submit" ?disabled=${this._busy}>Create gallery</button>
+        </form>
+      </section>`;
   }
 
-  _thumbnail(image, label) {
+  _renderGallery() {
+    return html`
+      <section>
+        <div class="section-header">
+          <h2>${this._gallery}</h2>
+          ${this._deleting ? html`
+            <div class="actions">
+              <button ?disabled=${this._busy} @click=${() => {
+                this._deleting = false;
+                this._selectedImages = new Set();
+              }}>Cancel</button>
+              <button class="danger" ?disabled=${this._busy || !this._selectedImages.size} @click=${this._deleteImages}>
+                Delete selected${this._selectedImages.size ? ` (${this._selectedImages.size})` : ""}
+              </button>
+            </div>` : html`
+            <div class="actions">
+              <input id="gallery-file" type="file" accept="image/*" hidden @change=${this._upload}>
+              <wa-button size="small" ?disabled=${this._busy} @click=${() => this.renderRoot.querySelector("#gallery-file").click()}>
+                <span class="plus" slot="start" aria-hidden="true">+</span>Add file
+              </wa-button>
+              <details class="overflow">
+                <summary aria-label="Gallery actions" title="Gallery actions">⋯</summary>
+                <div class="overflow-items">
+                  <button ?disabled=${this._busy || !this._images.length} @click=${(e) => {
+                    e.currentTarget.closest("details").open = false;
+                    this._deleting = true;
+                  }}>Delete files…</button>
+                  <button class="trash" aria-label="Delete gallery" title="Delete gallery" ?disabled=${this._busy}
+                    @click=${(e) => {
+                      e.currentTarget.closest("details").open = false;
+                      this._deleteGallery();
+                    }}>
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/>
+                    </svg>
+                  </button>
+                </div>
+              </details>
+            </div>`}
+        </div>
+        ${this._deleting ? html`<p class="message">Select the photos you want to delete.</p>` : nothing}
+        ${this._renderImages(this._images, this._deleting ? "delete" : "gallery")}
+      </section>`;
+  }
+
+  _renderPicker() {
+    const images = this._pickerFilter
+      ? this._images.filter(({ path }) => path.split("/")[2] === this._pickerFilter)
+      : this._images;
+    return html`
+      <section>
+        <div class="section-header">
+          <h2>Add photos</h2>
+          <div class="actions">
+            <select aria-label="Filter by gallery" .value=${this._pickerFilter}
+              @change=${(e) => { this._pickerFilter = e.target.value; }}>
+              <option value="">All galleries</option>
+              ${this._galleries.map((name) => html`<option value=${name}>${name}</option>`)}
+            </select>
+            <wa-button size="small" @click=${() => { this._adding = false; }}>Done</wa-button>
+          </div>
+        </div>
+        <p class="message" role="status">${this._draft.items.length} photos in playlist</p>
+        ${this._renderImages(images, "picker")}
+      </section>`;
+  }
+
+  _thumbnail(image) {
     return image.thumbnail
-      ? html`<img src=${image.thumbnail} alt=${label} loading="lazy"
+      ? html`<img src=${image.thumbnail} alt="" loading="lazy"
           @load=${(event) => { event.currentTarget.hidden = false; }}
           @error=${(event) => { event.currentTarget.hidden = true; }}>`
       : nothing;
   }
 
-  _renderImages(mode) {
-    if (!this._images.length && !this._busy) return html`<p class="empty">This gallery has no images.</p>`;
+  _renderImages(images, mode) {
+    if (!images.length) return html`<p class="empty">No photos.</p>`;
     return html`
       <div class="image-grid">
-        ${this._images.map((image) => html`
-          <article class="image">
-            <div class="thumbnail">${this._thumbnail(image, "")}</div>
-            <p class="filename" title=${image.name}>${image.name}</p>
-            <div class="image-actions">
-              ${mode === "picker" ? html`
-                <wa-button size="small" ?disabled=${this._busy}
-                  @click=${() => this._addItem(image)}>Add</wa-button>
-              ` : html`
-                <wa-button size="small" ?disabled=${this._busy}
-                  @click=${() => this._play("show_image", { path: image.path }, "Image sent to the frame.")}>Display</wa-button>
-                <wa-button size="small" appearance="plain" variant="danger" ?disabled=${this._busy}
-                  @click=${() => this._deleteImage(image)}>Delete</wa-button>
-              `}
-            </div>
-          </article>`)}
-      </div>
-      ${this._nextPage ? html`
-        <wa-button class="load-more" size="small" appearance="outlined" ?disabled=${this._busy}
-          @click=${() => this._run(() => this._loadImages(this._nextPage))}>Load more</wa-button>` : nothing}
-    `;
+        ${images.map((image, index) => {
+          const selected = this._selectedImages.has(image.path);
+          return html`
+            <article class=${selected ? "image selected" : "image"}>
+              ${mode === "delete" ? html`
+                <label class="thumbnail selectable">
+                  ${this._thumbnail(image)}
+                  <input type="checkbox" aria-label=${`Select photo ${index + 1}`}
+                    .checked=${selected} ?disabled=${this._busy}
+                    @change=${(e) => this._selectImage(image.path, e.target.checked)}>
+                </label>` : html`
+                <div class="thumbnail">${this._thumbnail(image)}</div>
+                ${mode === "picker" ? html`
+                  <div class="image-actions"><wa-button size="small" ?disabled=${this._busy}
+                    aria-label=${`Add photo ${index + 1}`} @click=${() => this._addItem(image)}>Add</wa-button></div>
+                ` : mode === "gallery" ? html`
+                  <div class="image-actions"><wa-button size="small" ?disabled=${this._busy}
+                    aria-label=${`Display photo ${index + 1}`}
+                    @click=${() => this._play("show_image", { path: image.path }, "Image sent to the frame.")}>Display</wa-button></div>
+                ` : nothing}`}
+            </article>`;
+        })}
+      </div>`;
   }
 
   _renderPlaylists() {
     return html`
-      <div class="workspace">
-        <aside>
-          <div class="section-header">
-            <h2>Playlists</h2>
-            <wa-button size="small" ?disabled=${this._busy}
-              @click=${() => { if (this._canLeaveDraft()) this._editPlaylist(); }}>New</wa-button>
-          </div>
+      <section>
+        <div class="section-header">
+          <h2>Playlists</h2>
+          <wa-button size="small" ?disabled=${this._busy} @click=${() => this._editPlaylist()}>New playlist</wa-button>
+        </div>
+        ${this._playlists.length ? html`
           <div class="collections">
             ${this._playlists.map((name) => html`
-              <button aria-pressed=${name === this._draft?.originalName} ?disabled=${this._busy}
-                @click=${() => this._openPlaylist(name)}>${name}</button>`)}
+              <button ?disabled=${this._busy} @click=${() => this._openPlaylist(name)}>
+                ${name}<span aria-hidden="true">›</span>
+              </button>`)}
+          </div>` : html`<p class="empty">Create a playlist or refresh the library to load playlists from the frame.</p>`}
+      </section>`;
+  }
+
+  _renderPlaylist() {
+    const { name, list } = this._playlist;
+    return html`
+      <section>
+        <div class="section-header">
+          <h2>${name}</h2>
+          <div class="actions">
+            <wa-button size="small" ?disabled=${this._busy}
+              @click=${() => this._play("show_playlist", { name }, "Playlist started.")}>Play</wa-button>
+            ${this._canAdvance ? html`
+              <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
+                @click=${() => this._play("next", {}, "Advanced to the next image.")}>Next</wa-button>` : nothing}
+            <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
+              @click=${() => this._editPlaylist(this._playlist, name)}>Edit</wa-button>
+            <wa-button size="small" appearance="plain" variant="danger" ?disabled=${this._busy}
+              @click=${this._deletePlaylist}>Delete playlist</wa-button>
           </div>
-        </aside>
-        <section>${this._draft ? this._renderEditor() : html`
-          <p class="empty">Open a playlist or create one from your frame’s galleries.</p>`}</section>
-      </div>
-    `;
+        </div>
+        ${this._renderImages(list, "playlist")}
+      </section>`;
   }
 
   _renderEditor() {
     const draft = this._draft;
     const savingCopy = draft.originalName && draft.name.trim() !== draft.originalName;
     return html`
-      <div class="section-header playlist-header">
-        <h2>${draft.originalName || "New playlist"}</h2>
-        ${draft.originalName ? html`
-          <div class="actions">
-            <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-              @click=${() => this._play("show_playlist", { name: draft.originalName }, "Playlist started.")}>
-              ${this._dirty ? "Play saved" : "Play"}
-            </wa-button>
-            ${this._canAdvance ? html`
-              <wa-button size="small" appearance="plain" ?disabled=${this._busy}
-                @click=${() => this._play("next", {}, "Advanced to the next image.")}>Next</wa-button>` : nothing}
-            <wa-button size="small" appearance="plain" variant="danger" ?disabled=${this._busy}
-              @click=${this._deletePlaylist}>Delete</wa-button>
-          </div>` : nothing}
-      </div>
-      <form class="editor" @submit=${this._savePlaylist}>
-        <fieldset ?disabled=${this._busy}>
-          <div class="settings">
-            <label>Playlist name
-              <input required .value=${draft.name} @input=${(e) => this._changeDraft({ name: e.target.value })}>
-            </label>
-            <label>Playback mode
-              <select .value=${draft.type} @change=${(e) => this._changeDraft({ type: e.target.value })}>
-                <option value="duration">Duration per image</option>
-                <option value="time">Time of day</option>
-              </select>
-            </label>
-            ${draft.type === "time" ? html`
-              <label>Time offset (seconds)
-                <input type="number" step="1" .value=${String(draft.time_offset)}
-                  @input=${(e) => this._changeDraft({ time_offset: e.target.value })}>
-              </label>` : nothing}
-          </div>
-          <div class="section-header order-heading">
-            <h3>Image order</h3>
-            <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
-              @click=${this._adding ? () => { this._adding = false; } : this._addImages}>
-              ${this._adding ? "Close image picker" : "Add images"}
-            </wa-button>
-          </div>
-          ${draft.items.length ? html`<ol class="playlist-order">
-            ${draft.items.map((item, index) => this._renderItem(item, index))}
-          </ol>` : html`<p class="empty">Choose images to build this playlist.</p>`}
-          <div class="actions save">
-            <button type="submit" ?disabled=${!draft.name.trim()}>
-              ${savingCopy ? "Save as new playlist" : "Save playlist"}
-            </button>
-          </div>
-        </fieldset>
-      </form>
-      ${this._adding ? html`
-        <div class="picker">
-          <div class="section-header">
-            <h3>Add images</h3>
-            <label>Gallery
-              <select ?disabled=${this._busy} @change=${(e) => this._run(() => this._openGallery(e.target.value))}>
-                ${this._galleries.map((name) => html`
-                  <option value=${name} ?selected=${name === this._gallery}>${name}</option>`)}
-              </select>
-            </label>
-          </div>
-          ${this._renderImages("picker")}
-        </div>` : nothing}
-    `;
+      <section>
+        <h2>${draft.originalName ? "Edit playlist" : "New playlist"}</h2>
+        <form class="editor" @submit=${this._savePlaylist}>
+          <fieldset ?disabled=${this._busy}>
+            <div class="settings">
+              <label>Playlist name
+                <input required .value=${draft.name} @input=${(e) => this._changeDraft({ name: e.target.value })}>
+              </label>
+              <label>Playback mode
+                <select .value=${draft.type} @change=${(e) => this._changeDraft({ type: e.target.value })}>
+                  <option value="duration">Duration per image</option>
+                  <option value="time">Time of day</option>
+                </select>
+              </label>
+              ${draft.type === "time" ? html`
+                <label>Time offset (seconds)
+                  <input type="number" step="1" .value=${String(draft.time_offset)}
+                    @input=${(e) => this._changeDraft({ time_offset: e.target.value })}>
+                </label>` : nothing}
+            </div>
+            <div class="section-header order-heading">
+              <h3>Image order</h3>
+              <wa-button size="small" appearance="outlined" ?disabled=${this._busy}
+                @click=${this._addImages}>Add images</wa-button>
+            </div>
+            ${draft.items.length ? html`<ol class="playlist-order">
+              ${draft.items.map((item, index) => this._renderItem(item, index))}
+            </ol>` : html`<p class="empty">Choose images to build this playlist.</p>`}
+            <div class="actions save">
+              <button type="submit" ?disabled=${!draft.name.trim()}>
+                ${savingCopy ? "Save as new playlist" : "Save playlist"}
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      </section>`;
   }
 
   _renderItem(item, index) {
-    const filename = typeof item.name === "string"
-      ? item.name.split("/").at(-1) || "Unknown image"
-      : "Unknown image";
+    const label = `photo ${index + 1}`;
     return html`
       <li class=${this._dropIndex === index ? "drop-target" : ""}
         @dragover=${(e) => this._dragOver(e, index)} @drop=${(e) => this._drop(e, index)}>
         <span class="drag" draggable=${String(!this._busy)} title="Drag to reorder"
           @dragstart=${(e) => this._dragStart(e, index)} @dragend=${this._endDrag} aria-hidden="true">⠿</span>
-        <span class="item-preview">${this._thumbnail(item, "")}</span>
-        <span class="filename" title=${filename}>${filename}</span>
+        <span class="item-preview">${this._thumbnail(item)}</span>
         ${this._draft.type === "time" ? html`
           <label class="item-setting">Time
-            <input required aria-label=${`Time for ${filename}`} .value=${item.time || "00:00:00"}
+            <input required aria-label=${`Time for ${label}`} .value=${item.time || "00:00:00"}
               @input=${(e) => this._updateItem(index, { time: e.target.value })}>
           </label>` : html`
           <label class="item-setting">Seconds
-            <input required type="number" min="0" step="1" aria-label=${`Duration for ${filename}`}
-              .value=${String(item.duration ?? 60)}
+            <input required type="number" min="0" step="1" aria-label=${`Duration for ${label}`}
+              .value=${String(item.duration ?? DEFAULT_DURATION)}
               @input=${(e) => this._updateItem(index, { duration: e.target.valueAsNumber })}>
           </label>`}
         <div class="order-actions">
-          <button type="button" aria-label=${`Move ${filename} up`} title="Move up" ?disabled=${index === 0}
+          <button type="button" aria-label=${`Move ${label} up`} title="Move up" ?disabled=${index === 0}
             @click=${() => this._moveItem(index, index - 1)}>↑</button>
-          <button type="button" aria-label=${`Move ${filename} down`} title="Move down"
+          <button type="button" aria-label=${`Move ${label} down`} title="Move down"
             ?disabled=${index === this._draft.items.length - 1}
             @click=${() => this._moveItem(index, index + 1)}>↓</button>
-          <button type="button" aria-label=${`Remove ${filename}`} title="Remove"
-            @click=${() => this._changeDraft({ items: this._draft.items.filter((_, i) => i !== index) })}>×</button>
+          <button type="button" aria-label=${`Remove ${label}`} title="Remove"
+            @click=${() => {
+              if (window.confirm("Remove this photo from the playlist?")) {
+                this._changeDraft({ items: this._draft.items.filter((_, i) => i !== index) });
+              }
+            }}>×</button>
         </div>
       </li>`;
   }

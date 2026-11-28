@@ -323,6 +323,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(integration, "EinkCanvasApiClient"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
             patch.object(integration.dr, "async_get"),
+            patch.object(integration, "FrameLibrary", return_value=Mock(async_load=AsyncMock())),
             patch("custom_components.bloomin8_eink_canvas.panel.async_show_panel"),
         ):
             self.assertTrue(await integration.async_setup_entry(hass, entry))
@@ -347,6 +348,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(integration, "EinkCanvasApiClient"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
             patch.object(integration.dr, "async_get") as registry,
+            patch.object(integration, "FrameLibrary", return_value=Mock(async_load=AsyncMock())),
             patch("custom_components.bloomin8_eink_canvas.panel.async_show_panel"),
         ):
             await integration.async_setup_entry(hass, entry)
@@ -381,6 +383,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             patch.object(integration, "_migrate_frame_ids"),
             patch.object(integration.dr, "async_get"),
             patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
+            patch.object(integration, "FrameLibrary", return_value=Mock(async_load=AsyncMock())),
             patch("custom_components.bloomin8_eink_canvas.panel.async_show_panel"),
         ):
             await integration.async_setup_entry(hass, entry)

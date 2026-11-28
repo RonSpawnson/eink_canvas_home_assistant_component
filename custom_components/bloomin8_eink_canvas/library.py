@@ -1,0 +1,228 @@
+"""Persistent gallery index and previews for a frame."""
+
+import asyncio
+import logging
+import shutil
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+
+from PIL import Image
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
+
+from .api_client import EinkCanvasApiClient
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+PREVIEW_MEDIA_TYPE = "bloomin8-preview"
+_PAGE_SIZE = 100
+_PREVIEW_BATCH_SIZE = 3
+
+
+def is_path_segment(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value not in (".", "..")
+        and not any(char in value for char in "/\\%?#\x00")
+    )
+
+
+class FrameLibrary:
+    def __init__(self, hass: HomeAssistant, api: EinkCanvasApiClient, entry_id: str) -> None:
+        self._hass = hass
+        self._api = api
+        self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.library.{entry_id}")
+        self._directory = Path(hass.config.path(".storage", f"{DOMAIN}.previews", entry_id))
+        self._lock = asyncio.Lock()
+        self.galleries: dict[str, dict[str, dict]] = {}
+        self.synced = False
+
+    async def async_load(self) -> None:
+        if cached := await self._store.async_load():
+            self.galleries = cached["galleries"]
+            self.synced = cached["synced"]
+
+    def image(self, path: str) -> dict:
+        parts = path.split("/")
+        if len(parts) == 4 and parts[:2] == ["", "gallerys"]:
+            return self.galleries.get(parts[2], {}).get(parts[3], {})
+        return {}
+
+    async def async_get_preview(self, path: str) -> bytes | None:
+        if not (key := self.image(path).get("preview")):
+            return None
+        try:
+            return await self._hass.async_add_executor_job(
+                (self._directory / f"{key}.jpg").read_bytes
+            )
+        except OSError:
+            return None
+
+    async def _async_save(self) -> None:
+        await self._store.async_save({"galleries": self.galleries, "synced": self.synced})
+        keys = {
+            image["preview"]
+            for images in self.galleries.values()
+            for image in images.values()
+            if image.get("preview")
+        }
+        await self._hass.async_add_executor_job(self._remove_unused_previews, keys)
+
+    def _remove_unused_previews(self, keys: set[str]) -> None:
+        for preview in self._directory.glob("*.jpg"):
+            if preview.stem not in keys:
+                preview.unlink(missing_ok=True)
+
+    def _write_preview(self, raw: bytes) -> str:
+        with Image.open(BytesIO(raw)) as image:
+            image.thumbnail((480, 480), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            image.convert("RGB").save(output, format="JPEG", quality=82)
+        jpeg = output.getvalue()
+        key = sha256(jpeg).hexdigest()
+        self._directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self._directory, delete=False) as output_file:
+            temporary = Path(output_file.name)
+            try:
+                output_file.write(jpeg)
+                output_file.close()
+                temporary.replace(self._directory / f"{key}.jpg")
+            finally:
+                temporary.unlink(missing_ok=True)
+        return key
+
+    async def _async_cache_preview(self, path: str, image: dict) -> bool:
+        raw = await self._api.get_image_bytes(path, wake=False, check_reachable=False)
+        if not raw:
+            return False
+        try:
+            image["preview"] = await self._hass.async_add_executor_job(self._write_preview, raw)
+        except (Image.DecompressionBombError, OSError, ValueError):
+            _LOGGER.warning("Could not cache a preview for %s", path)
+            return False
+        return True
+
+    async def _async_read_gallery(self, gallery: str) -> dict[str, dict]:
+        images = {}
+        offset = 0
+        cursor = None
+        seen_cursors = set()
+        while True:
+            page = await self._api.get_gallery_images(
+                gallery, offset, _PAGE_SIZE, full=True, cursor=cursor, wake=False
+            )
+            if page is None:
+                raise HomeAssistantError(f"Could not read gallery {gallery}.")
+            rows = page["data"]
+            for row in rows:
+                if isinstance(row, dict) and is_path_segment(name := row.get("name")):
+                    images[name] = {"size": row.get("size"), "time": row.get("time")}
+            offset += len(rows)
+            if "more" in page:
+                if not page["more"]:
+                    return images
+                cursor = page.get("cursor_next")
+                if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+                    raise HomeAssistantError(f"The frame could not finish listing gallery {gallery}.")
+                seen_cursors.add(cursor)
+            elif rows and offset < (page.get("total") or 0):
+                continue
+            else:
+                return images
+
+    async def async_refresh(self) -> int:
+        """Fetch all gallery pages and save new or changed previews."""
+        async with self._lock:
+            await self._api.async_ensure_awake()
+            galleries = await self._api.get_galleries(wake=False)
+            if galleries is None:
+                raise HomeAssistantError("Could not read the frame's galleries.")
+            updated = {
+                gallery["name"]: await self._async_read_gallery(gallery["name"])
+                for gallery in galleries
+                if isinstance(gallery, dict) and is_path_segment(gallery.get("name"))
+            }
+            preview_keys = await self._hass.async_add_executor_job(
+                lambda: {path.stem for path in self._directory.glob("*.jpg")}
+            )
+            pending = []
+            for gallery, images in updated.items():
+                previous = self.galleries.get(gallery, {})
+                for name, image in images.items():
+                    old = previous.get(name, {})
+                    if (
+                        old.get("preview") in preview_keys
+                        and image["size"] is not None
+                        and image["time"] is not None
+                        and image["size"] == old.get("size")
+                        and image["time"] == old.get("time")
+                    ):
+                        image["preview"] = old["preview"]
+                        continue
+                    pending.append((f"/gallerys/{gallery}/{name}", image))
+
+            missing = 0
+            for start in range(0, len(pending), _PREVIEW_BATCH_SIZE):
+                results = await asyncio.gather(*(
+                    self._async_cache_preview(path, image)
+                    for path, image in pending[start:start + _PREVIEW_BATCH_SIZE]
+                ))
+                missing += results.count(False)
+            self.galleries = updated
+            self.synced = True
+            await self._async_save()
+            return missing
+
+    async def async_create_gallery(self, name: str) -> bool:
+        async with self._lock:
+            if not await self._api.create_gallery(name):
+                return False
+            self.galleries.setdefault(self._api._sanitize_gallery(name), {})
+            await self._async_save()
+            return True
+
+    async def async_delete_gallery(self, name: str) -> bool:
+        async with self._lock:
+            if not await self._api.delete_gallery(name):
+                return False
+            self.galleries.pop(name, None)
+            await self._async_save()
+            return True
+
+    async def async_delete_images(self, paths: list[str]) -> dict:
+        async with self._lock:
+            await self._api.async_ensure_awake()
+            deleted, failed = [], []
+            for path in dict.fromkeys(paths):
+                _, _, gallery, filename = path.split("/")
+                if await self._api.delete_image(filename, gallery=gallery, wake=False):
+                    self.galleries.get(gallery, {}).pop(filename, None)
+                    deleted.append(path)
+                else:
+                    failed.append(path)
+            if deleted:
+                await self._async_save()
+            return {"deleted": deleted, "failed": failed}
+
+    async def async_upload_image(self, jpeg: bytes, filename: str, gallery: str) -> str | None:
+        async with self._lock:
+            path = await self._api.upload_image(jpeg, filename, gallery=gallery, show_now=False)
+            if not path:
+                return None
+            key = await self._hass.async_add_executor_job(self._write_preview, jpeg)
+            if path.startswith("/gallerys/") and len(parts := path.split("/")) == 4:
+                self.galleries.setdefault(parts[2], {})[parts[3]] = {"preview": key}
+                await self._async_save()
+            return path
+
+    async def async_remove(self) -> None:
+        async with self._lock:
+            await self._store.async_remove()
+            if await self._hass.async_add_executor_job(self._directory.exists):
+                await self._hass.async_add_executor_job(shutil.rmtree, self._directory)

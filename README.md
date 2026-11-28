@@ -83,6 +83,8 @@ Open **Playlists** in the frame’s media browser to play a local playlist or an
 
 Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Browse, upload, display, or delete gallery images. Build playlists from any gallery on the frame and drag images to reorder them. The panel loads its interface libraries from jsDelivr. The integration communicates with the frame over the local network.
 
+Select **Refresh library** to copy the frame's gallery index, photo previews, and playlists into Home Assistant. The first sync can take a while. After that, the panel browses the local cache and later syncs download previews only for new or changed photos. Refresh again after editing the library in the BLOOMIN8 app.
+
 ### Images
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.

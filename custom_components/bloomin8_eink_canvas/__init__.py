@@ -31,6 +31,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .coordinator import EinkCanvasDeviceInfoCoordinator, STORAGE_KEY_PREFIX, STORAGE_VERSION
 
 from .api_client import EinkCanvasApiClient
+from .library import FrameLibrary
 from .const import (
     DOMAIN,
     DEFAULT_NAME,
@@ -72,6 +73,7 @@ class RuntimeData:
     api_client: EinkCanvasApiClient
     coordinator: EinkCanvasDeviceInfoCoordinator
     unsub_coordinator_listener: Callable[[], None] | None = None
+    library: FrameLibrary | None = None
 
 
 # Extend ConfigEntry to type hint runtime_data
@@ -207,7 +209,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     )
 
     # Store runtime data early so platforms can reference it even if the device is asleep.
-    runtime_data = RuntimeData(frame_id=frame_id, api_client=api_client, coordinator=coordinator)
+    library = FrameLibrary(hass, api_client, entry.entry_id)
+    runtime_data = RuntimeData(
+        frame_id=frame_id, api_client=api_client, coordinator=coordinator, library=library
+    )
     entry.runtime_data = runtime_data
 
     # Store runtime data in hass.data for multi-device service lookup
@@ -246,6 +251,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 
     # Load cached data from disk first (survives HA restarts).
     await coordinator.async_load_cached_data()
+    await library.async_load()
     _register_frame(coordinator.data or {})
 
     # Register services (only once, on first entry)
@@ -1152,3 +1158,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) 
             hass.data.pop(DOMAIN, None)
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> None:
+    """Remove cached gallery data for the removed frame."""
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None and runtime.library is not None:
+        await runtime.library.async_remove()
+    else:
+        await FrameLibrary(hass, EinkCanvasApiClient(hass, entry.data[CONF_HOST]), entry.entry_id).async_remove()

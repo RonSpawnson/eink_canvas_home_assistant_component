@@ -1,0 +1,83 @@
+from copy import deepcopy
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, call, patch
+
+from PIL import Image
+
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.bloomin8_eink_canvas import library
+
+
+class FrameLibraryTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.hass = Mock(
+            async_add_executor_job=AsyncMock(side_effect=lambda function, *args: function(*args))
+        )
+        self.hass.config.path.side_effect = lambda *parts: str(directory.joinpath(*parts))
+        self.api = AsyncMock()
+        self.store = self.enterContext(patch.object(library, "Store")).return_value
+        self.store.async_save = AsyncMock()
+        self.store.async_load = AsyncMock()
+        self.cache = library.FrameLibrary(self.hass, self.api, "frame")
+
+    async def test_refresh_follows_all_pages_and_reuses_previews_after_restart(self):
+        image = BytesIO()
+        Image.new("RGB", (620, 800)).save(image, format="PNG")
+        self.api.get_image_bytes.return_value = image.getvalue()
+        self.api.get_galleries.return_value = [{"name": "default"}]
+        pages = [
+            {"data": [{"name": "new.jpg", "size": 500, "time": 2}],
+             "more": True, "cursor_next": "new.jpg"},
+            {"data": [{"name": "old.jpg", "size": 400, "time": 1}], "more": False},
+        ]
+        self.api.get_gallery_images.side_effect = pages
+        self.assertEqual(await self.cache.async_refresh(), 0)
+        self.api.async_ensure_awake.assert_awaited_once()
+        self.api.get_gallery_images.assert_has_awaits([
+            call("default", 0, 100, full=True, cursor=None, wake=False),
+            call("default", 1, 100, full=True, cursor="new.jpg", wake=False),
+        ])
+        self.api.get_image_bytes.assert_has_awaits([
+            call("/gallerys/default/new.jpg", wake=False, check_reachable=False),
+            call("/gallerys/default/old.jpg", wake=False, check_reachable=False),
+        ])
+        self.assertEqual(list(self.cache.galleries["default"]), ["new.jpg", "old.jpg"])
+
+        self.store.async_load.return_value = deepcopy(self.store.async_save.await_args.args[0])
+        restored = library.FrameLibrary(self.hass, self.api, "frame")
+        await restored.async_load()
+        preview = await restored.async_get_preview("/gallerys/default/new.jpg")
+        with Image.open(BytesIO(preview)) as jpeg:
+            self.assertEqual(jpeg.format, "JPEG")
+            self.assertEqual(max(jpeg.size), 480)
+
+        self.api.get_image_bytes.reset_mock()
+        self.api.get_gallery_images.side_effect = pages
+        self.assertEqual(await restored.async_refresh(), 0)
+        self.api.get_image_bytes.assert_not_awaited()
+
+    async def test_incomplete_refresh_preserves_cached_gallery(self):
+        self.cache.galleries = {"default": {"saved.jpg": {}}}
+        self.api.get_galleries.return_value = [{"name": "default"}]
+        self.api.get_gallery_images.return_value = {
+            "data": [{"name": "another.jpg"}], "more": True, "cursor_next": "another.jpg"
+        }
+        with self.assertRaisesRegex(HomeAssistantError, "finish listing"):
+            await self.cache.async_refresh()
+        self.assertEqual(self.cache.galleries, {"default": {"saved.jpg": {}}})
+        self.store.async_save.assert_not_awaited()
+
+    async def test_batch_delete_removes_only_files_the_frame_deleted(self):
+        self.cache.galleries = {"default": {"a.jpg": {}, "b.jpg": {}}}
+        self.api.delete_image.side_effect = [True, False]
+        paths = ["/gallerys/default/a.jpg", "/gallerys/default/b.jpg"]
+        result = await self.cache.async_delete_images(paths)
+        self.assertEqual(result, {"deleted": paths[:1], "failed": paths[1:]})
+        self.api.async_ensure_awake.assert_awaited_once()
+        self.assertEqual(self.cache.galleries, {"default": {"b.jpg": {}}})
+        self.store.async_save.assert_awaited_once()

@@ -15,7 +15,8 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
     def setUp(self):
         self.api = AsyncMock()
         self.coordinator = Mock(data={"width": 480, "height": 800})
-        self.runtime = panel.RuntimeData("frame", self.api, self.coordinator)
+        self.library = Mock()
+        self.runtime = panel.RuntimeData("frame", self.api, self.coordinator, library=self.library)
         self.hass = Mock(data={panel.DOMAIN: {"one": self.runtime}})
         self.connection = Mock(user=Mock(is_admin=True))
 
@@ -24,7 +25,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
         with patch.object(panel.websocket_api, "async_register_command") as register:
             await panel.async_setup_panel(self.hass)
-        self.assertEqual(register.call_count, 4)
+        self.assertEqual(register.call_count, 5)
         self.hass.http.register_view.assert_called_once_with(panel.PanelImageUploadView)
         with (
             patch.object(panel.frontend, "async_panel_exists", side_effect=[False, True]),
@@ -37,27 +38,27 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.assertTrue(show.call_args.kwargs["require_admin"])
         self.assertNotIn("config_panel_domain", show.call_args.kwargs)
 
-    async def test_gallery_page_uses_cursor_and_returns_only_image_paths(self):
-        self.api.get_gallery_images.return_value = {
-            "data": [{"name": "photo.jpg"}, {"name": "../other.jpg"}],
-            "cursor_next": "older.jpg",
-            "more": True,
-        }
+    async def test_gallery_browses_complete_cache_without_a_frame_request(self):
+        self.library.galleries = {"travel": {"photo.jpg": {}, "older.jpg": {}}}
+        self.library.image.side_effect = [{"preview": "cached"}, {}]
         player = Mock()
         player.get_browse_image_url.return_value = "/api/preview"
         with patch.object(panel, "_media_player", return_value=player):
             await unwrap(panel._ws_galleries)(
                 self.hass, self.connection,
-                {"id": 1, "entry_id": "one", "name": "travel", "offset": 24, "cursor": "first.jpg"},
+                {"id": 1, "entry_id": "one", "name": "travel"},
             )
-        self.api.get_gallery_images.assert_awaited_once_with(
-            "travel", 24, 24, full=True, cursor="first.jpg"
+        self.api.get_gallery_images.assert_not_awaited()
+        player.get_browse_image_url.assert_called_once_with(
+            panel.PREVIEW_MEDIA_TYPE, "cached", media_image_id="/gallerys/travel/photo.jpg"
         )
         self.connection.send_result.assert_called_once_with(
             1,
             {
-                "images": [{"name": "photo.jpg", "path": "/gallerys/travel/photo.jpg", "thumbnail": "/api/preview"}],
-                "next_page": {"cursor": "older.jpg", "offset": 26},
+                "images": [
+                    {"name": "photo.jpg", "path": "/gallerys/travel/photo.jpg", "thumbnail": "/api/preview"},
+                    {"name": "older.jpg", "path": "/gallerys/travel/older.jpg", "thumbnail": None},
+                ],
             },
         )
 
@@ -94,7 +95,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         entry = Mock(entry_id="one", options={})
         self.hass.config_entries.async_get_entry.return_value = entry
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
-        self.api.upload_image.return_value = "/gallerys/travel/test.jpg"
+        self.library.async_upload_image = AsyncMock(return_value="/gallerys/travel/test.jpg")
         image = BytesIO()
         Image.new("RGB", (32, 48)).save(image, "PNG")
         image.seek(0)
@@ -106,8 +107,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         )
         path = await unwrap(panel.PanelImageUploadView.post)(panel.PanelImageUploadView(), request, "one")
         self.assertEqual(path.status, 200)
-        upload = self.api.upload_image.await_args
-        self.assertEqual(upload.args[1], "test.jpg")
-        self.assertEqual(upload.kwargs, {"gallery": "travel", "show_now": False})
+        upload = self.library.async_upload_image.await_args
+        self.assertEqual(upload.args[1:], ("test.jpg", "travel"))
         with Image.open(BytesIO(upload.args[0])) as jpeg:
             self.assertEqual(jpeg.size, (480, 800))

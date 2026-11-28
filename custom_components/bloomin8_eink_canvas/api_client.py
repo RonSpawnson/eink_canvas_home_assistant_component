@@ -205,7 +205,14 @@ class EinkCanvasApiClient:
         except Exception:
             return False
 
-    async def get_image_bytes(self, image_path: str, *, wake: bool | None = None, timeout: int = 10) -> bytes | None:
+    async def get_image_bytes(
+        self,
+        image_path: str,
+        *,
+        wake: bool | None = None,
+        check_reachable: bool = True,
+        timeout: int = 10,
+    ) -> bytes | None:
         """Fetch raw image bytes from the device.
 
         This is used by the media_player proxy implementation to avoid handing
@@ -225,7 +232,7 @@ class EinkCanvasApiClient:
         attempt_http_anyway, do_ble_wake = self._resolve_wake_policy(wake)
         if do_ble_wake:
             await self.async_ensure_awake(force_ble=False)
-        elif not attempt_http_anyway:
+        elif check_reachable and not attempt_http_anyway:
             if not await self._async_http_ping():
                 return None
 
@@ -1198,9 +1205,10 @@ class EinkCanvasApiClient:
             # Fallback to a predictable path if parsing fails.
             return f"/gallerys/{gallery}/{filename}"
 
-    async def get_galleries(self) -> list[dict[str, Any]] | None:
+    async def get_galleries(self, *, wake: bool = True) -> list[dict[str, Any]] | None:
         try:
-            await self.async_ensure_awake()
+            if wake:
+                await self.async_ensure_awake()
             async with async_timeout.timeout(10):
                 async with self._session.get(f"http://{self._host}/gallery/list") as response:
                     if response.status == 200:
@@ -1219,6 +1227,7 @@ class EinkCanvasApiClient:
         *,
         full: bool = False,
         cursor: str | None = None,
+        wake: bool = True,
     ) -> dict[str, Any] | None:
         params = {"gallery_name": gallery_name, "offset": offset, "limit": limit}
         # Full mode reaches images beyond the firmware's 51-image default window.
@@ -1227,7 +1236,8 @@ class EinkCanvasApiClient:
         if cursor:
             params["cursor"] = cursor
         try:
-            await self.async_ensure_awake()
+            if wake:
+                await self.async_ensure_awake()
             async with async_timeout.timeout(10):
                 async with self._session.get(
                     f"http://{self._host}/gallery", params=params
@@ -1347,6 +1357,7 @@ class EinkCanvasApiClient:
         *,
         gallery: str = "default",
         timeout: int = 30,
+        wake: bool = True,
     ) -> bool:
         """Delete an image from a gallery via /image/delete.
 
@@ -1355,7 +1366,8 @@ class EinkCanvasApiClient:
             Query: image (required), gallery (optional, default: default)
         """
         try:
-            await self.async_ensure_awake()
+            if wake:
+                await self.async_ensure_awake()
             async with async_timeout.timeout(timeout):
                 async with self._session.post(
                     f"http://{self._host}{ENDPOINT_DELETE_IMAGE}",
@@ -1459,7 +1471,9 @@ class EinkCanvasApiClient:
             _LOGGER.error("Error getting playlists: %s", err)
         return None
 
-    async def get_playlist(self, name: str, *, timeout: int = 30) -> dict[str, Any] | None:
+    async def get_playlist(
+        self, name: str, *, timeout: int = 30, wake: bool = True
+    ) -> dict[str, Any] | None:
         """Get a playlist via GET /playlist.
 
         API docs:
@@ -1471,7 +1485,8 @@ class EinkCanvasApiClient:
             return None
 
         try:
-            await self.async_ensure_awake()
+            if wake:
+                await self.async_ensure_awake()
             async with async_timeout.timeout(timeout):
                 async with self._session.get(
                     f"http://{self._host}{ENDPOINT_PLAYLIST}",
