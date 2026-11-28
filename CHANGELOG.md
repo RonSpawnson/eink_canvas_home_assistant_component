@@ -40,7 +40,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Select a gallery in the Library to filter photos or select photos for deletion from Library actions. New playlist photos default to three hours.
 - The panel syncs a frame's library on first open and shows a full-screen progress view during sync.
 - Open a frame's Library to see playlist covers and photos. Select the frame name in the toolbar to switch frames.
-- The Library shows Photos and all Playlists side by side on desktop. On mobile, Playlists scroll in one row above Photos, and View all opens a full-screen page.
+- The Library shows Photos and all Playlists side by side on desktop. On mobile, Playlists scroll in one row above Photos, and View all opens a full-screen page. Each playlist row shows up to seven cached photos.
 - Use Manage galleries to rename a gallery in Home Assistant or delete it from the frame.
 - Add photos from the Library toolbar. Open Library actions to refresh the library.
 - The panel retries missing photo previews. Use your browser or phone Back action to leave a dialog.

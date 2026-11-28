@@ -93,31 +93,24 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
             },
         )
 
-    async def test_playlist_covers_use_the_first_cached_preview(self):
+    async def test_playlist_rows_show_up_to_seven_cached_previews_in_order(self):
         self.coordinator.cached_playlists.return_value = [{"name": "Family"}, {"name": "Empty"}]
-        self.coordinator.cached_playlist.side_effect = [
-            {"list": [
-                {"name": "/gallerys/travel/missing.jpg"},
-                {"name": "/gallerys/travel/photo.jpg"},
-                {"name": "/gallerys/travel/later.jpg"},
-            ]},
-            None,
-        ]
-        self.library.image.side_effect = [{}, {"preview": "cached"}]
+        paths = [f"/gallerys/travel/{i}.jpg" for i in range(9)]
+        self.coordinator.cached_playlist.side_effect = [{"list": [{"name": path} for path in paths]}, None]
+        self.library.image.side_effect = lambda path: {} if path == paths[0] else {"preview": path}
         player = Mock()
-        player.get_browse_image_url.return_value = "/api/preview"
+        player.get_browse_image_url.side_effect = lambda _type, key, **kwargs: f"/api/preview{key}"
         with patch.object(panel, "_media_player", return_value=player):
             await unwrap(panel._ws_playlists)(
                 self.hass, self.connection, {"id": 1, "entry_id": "one"},
             )
-        self.connection.send_result.assert_called_once_with(
-            1, [{"name": "Family", "thumbnail": "/api/preview"}, {"name": "Empty", "thumbnail": None}],
-        )
-        player.get_browse_image_url.assert_called_once_with(
-            panel.PREVIEW_MEDIA_TYPE, "cached", media_image_id="/gallerys/travel/photo.jpg"
-        )
-        self.api.get_playlists.assert_not_called()
-        self.api.get_playlist.assert_not_called()
+        expected = [f"/api/preview{path}" for path in paths[1:8]]
+        self.connection.send_result.assert_called_once_with(1, [
+            {"name": "Family", "thumbnail": expected[0], "thumbnails": expected},
+            {"name": "Empty", "thumbnail": None, "thumbnails": []},
+        ])
+        self.assertEqual(self.library.image.call_count, 8)
+        self.assertEqual(self.api.mock_calls, [])
 
     async def test_preview_retry_returns_the_refreshed_thumbnail(self):
         path = "/gallerys/travel/photo.jpg"

@@ -229,16 +229,17 @@ async def _ws_playlists(
     if "name" not in msg:
         playlists = []
         for summary in coordinator.cached_playlists():
-            thumbnail = None
+            thumbnails = []
             if player is not None:
                 details = coordinator.cached_playlist(summary["name"]) or {}
                 for item in details.get("list", []):
                     if not isinstance(item, dict) or not isinstance(path := item.get("name"), str):
                         continue
                     if preview := library.image(path).get("preview"):
-                        thumbnail = player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path)
-                        break
-            playlists.append(summary | {"thumbnail": thumbnail})
+                        thumbnails.append(player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path))
+                        if len(thumbnails) == 7:
+                            break
+            playlists.append(summary | {"thumbnail": thumbnails[0] if thumbnails else None, "thumbnails": thumbnails})
         connection.send_result(msg["id"], playlists)
         return
 

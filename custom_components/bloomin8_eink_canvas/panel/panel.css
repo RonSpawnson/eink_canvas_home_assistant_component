@@ -133,6 +133,10 @@ section {
   padding: 9px 14px;
   width: 100%;
 }
+.collections .playlist-row { gap: 12px; border-radius: var(--radius); }
+.playlist-row-content { display: grid; flex: 1; min-width: 0; gap: 6px; }
+.playlist-samples { display: grid; grid-template-columns: repeat(7, minmax(0, 40px)); gap: 4px; }
+.playlist-samples img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: calc(var(--radius) * 0.5); }
 .collections button.recent { background: var(--accent); color: var(--primary); font-weight: 650; }
 
 label { color: var(--muted-foreground); font-size: 13px; font-weight: 600; }

@@ -1104,9 +1104,15 @@ class Bloomin8LibraryPanel extends LitElement {
         </div>
         ${this._playlists.length ? html`
           <div class="collections">
-            ${this._playlists.map(({ name }) => html`
-              <button type="button" class="button" ?disabled=${this._busy} @click=${() => this._openPlaylist(name)}>
-                ${name}<span aria-hidden="true">›</span>
+            ${this._playlists.map(({ name, thumbnails = [] }) => html`
+              <button type="button" class="button playlist-row" ?disabled=${this._busy} @click=${() => this._openPlaylist(name)}>
+                <span class="playlist-row-content">
+                  ${name}
+                  ${thumbnails.length ? html`<span class="playlist-samples">
+                    ${thumbnails.map((url) => html`<img src=${url} alt="" loading="lazy">`)}
+                  </span>` : nothing}
+                </span>
+                <span class="library-chevron" aria-hidden="true"></span>
               </button>`)}
           </div>` : html`<p class="empty">Create a playlist or refresh the library to load playlists from the frame.</p>`}
       </section>`;
