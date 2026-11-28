@@ -16,6 +16,9 @@ from typing import Any, Callable, TypeAlias
 from PIL import Image
 import async_timeout
 
+from homeassistant.components import media_source
+from homeassistant.components.media_player.browse_media import async_process_play_media_url
+from homeassistant.helpers.selector import MediaSelector
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -627,11 +630,36 @@ def _register_services(hass: HomeAssistant) -> None:
                 _LOGGER.error("Settings update failed")
 
     async def handle_upload_image_url(call: ServiceCall) -> None:
-        """Download an image from a URL, upload to the device, optionally show immediately."""
         entries = _get_entries_from_service_call(hass, call)
-        url = call.data["url"]
+        if not entries:
+            return
+        if media := call.data.get("media"):
+            source_id = media["media_content_id"]
+            title = media.get("metadata", {}).get("title")
+            if media_source.is_media_source_id(source_id):
+                image = await media_source.async_get_media_image(hass, source_id)
+                if image is not None:
+                    raw = image.content
+                else:
+                    resolved = await media_source.async_resolve_media(hass, source_id, None)
+                    if resolved.path is not None:
+                        raw = await hass.async_add_executor_job(resolved.path.read_bytes)
+                    else:
+                        url = async_process_play_media_url(hass, resolved.url)
+                        raw = await _download_bytes(hass, url)
+            elif _looks_like_url(source_id):
+                raw = await _download_bytes(hass, source_id)
+            else:
+                raise ServiceValidationError("Select an image from a media source or web URL.")
+        elif "url" in call.data:
+            source_id = call.data["url"]
+            title = None
+            raw = await _download_bytes(hass, source_id)
+        else:
+            raise ServiceValidationError("Select an image or enter its URL.")
+
         gallery = call.data.get("gallery", "default")
-        filename = call.data.get("filename") or _derive_filename_from_url(url)
+        filename = call.data.get("filename") or title or _derive_filename_from_url(source_id)
         safe_filename = _sanitize_filename(filename)
         show_now = bool(call.data.get("show_now", True))
         process = bool(call.data.get("process", True))
@@ -641,7 +669,6 @@ def _register_services(hass: HomeAssistant) -> None:
             if safe_filename != filename:
                 _LOGGER.warning(f"Filename sanitized: '{filename}' -> '{safe_filename}'")
             try:
-                raw = await _download_bytes(hass, url)
                 screen_w, screen_h = await _get_screen_resolution(hass, entry)
                 jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
                 uploaded_path = await runtime_data.api_client.upload_image(
@@ -969,7 +996,8 @@ def _register_services(hass: HomeAssistant) -> None:
             "upload_image_url",
             handle_upload_image_url,
             {
-                vol.Required("url"): cv.url,
+                vol.Exclusive("url", "source"): cv.url,
+                vol.Exclusive("media", "source"): MediaSelector({"accept": ["image/*"]}),
                 vol.Optional("filename"): cv.string,
                 vol.Optional("gallery", default="default"): cv.string,
                 vol.Optional("show_now", default=True): cv.boolean,

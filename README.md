@@ -38,7 +38,7 @@ The media browser lists frame galleries alongside Home Assistant Media.
 
 ### Images
 
-  * `bloomin8_eink_canvas.upload_image_url`: Download an image from a URL, convert to JPEG, optionally process for screen, upload, optionally show immediately.
+  * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
   * `bloomin8_eink_canvas.upload_images_multi`: Batch upload multiple images in one request.
   * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload pre-processed dithered raw image data (advanced).

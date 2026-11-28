@@ -1,6 +1,12 @@
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
+
+from PIL import Image
+import voluptuous as vol
 
 from custom_components import bloomin8_eink_canvas as integration
 from custom_components.bloomin8_eink_canvas import button, select
@@ -78,6 +84,56 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             args = hass.services.async_call.await_args.args
             self.assertEqual(args[1], "update_settings")
             self.assertEqual(args[2]["entity_id"], entity.entity_id)
+
+    async def test_upload_image_from_media_picker(self):
+        hass = Mock()
+        hass.async_add_executor_job = AsyncMock(side_effect=lambda fn: fn())
+        api = AsyncMock()
+        entry = Mock(entry_id="frame", options={})
+        coordinator = Mock(data={"width": 1200}, async_refresh_frame=AsyncMock())
+        hass.config_entries.async_entries.return_value = [entry]
+        hass.data = {integration.DOMAIN: {"frame": Mock(api_client=api, coordinator=coordinator)}}
+        integration._register_services(hass)
+        action = next(
+            call for call in hass.services.async_register.call_args_list
+            if call.args[1] == "upload_image_url"
+        )
+        schema = action.kwargs["schema"]
+        media = {
+            "media_content_id": "media-source://image_upload/test",
+            "media_content_type": "image/png",
+            "metadata": {"title": "holiday.png"},
+        }
+        data = schema({"media": media, "gallery": "Travel", "show_now": False, "process": False})
+        with self.assertRaises(vol.Invalid):
+            schema({"media": media, "url": "https://example.com/image.jpg"})
+        self.assertIn("url", schema({"url": "https://example.com/image.jpg"}))
+
+        png = BytesIO()
+        Image.new("RGB", (4, 3)).save(png, "PNG")
+        handler = action.args[2]
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(integration.media_source, "async_get_media_image") as image,
+            patch.object(integration.media_source, "async_resolve_media") as resolve,
+        ):
+            path = Path(directory) / "original"
+            path.write_bytes(png.getvalue())
+            resolve.return_value = SimpleNamespace(path=path)
+            image.return_value = None
+            await handler(Mock(data=data))
+            resolve.assert_awaited_once_with(hass, media["media_content_id"], None)
+            resolve.reset_mock()
+            image.return_value = SimpleNamespace(content=png.getvalue())
+            await handler(Mock(data=data))
+            resolve.assert_not_awaited()
+
+        self.assertEqual(api.upload_image.await_count, 2)
+        for upload in api.upload_image.await_args_list:
+            with Image.open(BytesIO(upload.args[0])) as jpeg:
+                self.assertEqual((jpeg.format, jpeg.size), ("JPEG", (4, 3)))
+            self.assertEqual(upload.args[1], "holiday.jpg")
+            self.assertEqual(upload.kwargs, {"gallery": "Travel", "show_now": False})
 
     def test_registered_actions_match_cleanup(self):
         hass = Mock()

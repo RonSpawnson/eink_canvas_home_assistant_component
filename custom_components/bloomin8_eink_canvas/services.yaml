@@ -45,19 +45,25 @@ update_settings:
           step: 1
 
 upload_image_url:
-  name: Upload Image from URL
+  name: Upload image
   description: >
-    Download an image from a web URL, convert it to JPEG (and optionally resize/crop to the device
-    resolution), upload it to the device and optionally show it immediately.
+    Upload an image to a frame gallery and optionally display it. Select an image or enter a URL.
   target:
     entity:
       domain: media_player
       integration: bloomin8_eink_canvas
   fields:
+    media:
+      name: Image
+      description: Choose an image from Home Assistant media or upload a file.
+      selector:
+        media:
+          accept:
+            - "image/*"
+          image_upload: true
     url:
       name: Image URL
-      description: Publicly reachable URL of the image to display
-      required: true
+      description: Web address to use instead of the image picker.
       example: "https://example.com/picture.png"
       selector:
         text:
@@ -65,7 +71,7 @@ upload_image_url:
     filename:
       name: Filename (optional)
       description: >
-        Filename to store on the device (defaults to name derived from URL).
+        Filename to store on the device (defaults to the selected image name or URL filename).
         Note: the device firmware may reject spaces/special characters; the integration will
         sanitize the name (e.g. spaces -> underscores) and enforce a .jpg extension.
       required: false
