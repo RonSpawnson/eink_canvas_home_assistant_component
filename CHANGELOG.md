@@ -46,7 +46,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Tap gallery photos to preview them before sending them to the canvas. Select photos in the playlist picker, then select Add. Edit photo durations in hours.
 - Preview uploads and choose how the photo fits the canvas. Keep the original framing for already-edited photos.
 - Drag and zoom to crop photos before uploading. Uploads open the photo preview with a temporary confirmation. The preview shows a spinner while sending and asks before deleting a photo.
-- The panel uses the shadcn/ui Neutral theme in light and dark mode.
+- The panel uses the shadcn/ui Neutral theme and Geist typography in light and dark mode. The Library has compact toolbar controls and rounded photo tiles.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.

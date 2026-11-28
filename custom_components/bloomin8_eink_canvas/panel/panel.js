@@ -8,6 +8,11 @@ const DEFAULT_DURATION = 3 * SECONDS_PER_HOUR;
 const MAX_CROP_ZOOM = 4;
 const stylesheet = new URL("./panel.css", import.meta.url);
 stylesheet.search = new URL(import.meta.url).search;
+document.fonts.add(new FontFace(
+  "BLOOMIN8 Geist",
+  'url("https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-sans/Geist-Variable.woff2")',
+  { weight: "100 900", display: "swap" },
+));
 
 class Bloomin8LibraryPanel extends LitElement {
   static properties = {
@@ -601,8 +606,8 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderAddFile(inputId) {
     return html`
       <input id=${inputId} type="file" accept="image/*" hidden @change=${this._chooseUpload}>
-      <button type="button" class="button-primary button-small" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
-        <span class="plus" aria-hidden="true">+</span>Add file
+      <button type="button" class="button-primary add-file" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
+        <span class="plus" aria-hidden="true"></span>Add file
       </button>`;
   }
 
@@ -713,14 +718,16 @@ class Bloomin8LibraryPanel extends LitElement {
         <header class="library-toolbar">
           <button class="menu" aria-label="Open sidebar" ?hidden=${!this.narrow}
             @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>
-            <span aria-hidden="true">☰</span>
+            <span class="menu-icon" aria-hidden="true"></span>
           </button>
           ${this._frameId ? html`
             ${this._renderFrameMenu()}
             <div class="actions library-actions">
               ${this._renderAddFile("library-file")}
               <details class="overflow" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
-                <summary aria-label="Library actions" title="Library actions">⋯</summary>
+                <summary class="library-overflow" aria-label="Library actions" title="Library actions">
+                  <span class="more-icon" aria-hidden="true"></span>
+                </summary>
                 <div class="overflow-items">
                   <button ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;

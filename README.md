@@ -85,7 +85,7 @@ The official BLOOMIN8 mobile app manages its galleries and playlists in the clou
 
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
 
-Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. Open **Playlists** to manage playback and reorder images. Open **Galleries** to create galleries, upload photos, or delete files. The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit from jsDelivr. The integration communicates with the frame over the local network.
+Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. Open **Playlists** to manage playback and reorder images. Open **Galleries** to create galleries, upload photos, or delete files. The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
 
 The first time you open a frame in the media browser or the panel, Home Assistant copies its gallery index and playlists. The media browser downloads previews in the background. Both views browse the saved library. Select **Refresh library** in **Library actions** to fetch changes from the frame after editing the library in the BLOOMIN8 app. Later syncs download previews only for new or changed photos.
 
