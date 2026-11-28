@@ -56,7 +56,7 @@ These changes are available in this fork. We plan to propose changes that affect
 | Bluetooth wake and presence | A Home Assistant proxy can wake a sleeping frame automatically. The Connectivity sensor uses Wi-Fi contact and can use Bluetooth sightings, including from a proxy added after IP setup. Another contributor has proposed a proxy wake fix upstream. [Related PR #30][pr30] |
 | Data handling and battery life | Entities share one device snapshot. Startup shows cached readings, then checks Wi-Fi in the background. Home Assistant refreshes after display actions and checks once after a scheduled image pull. Opening a dashboard leaves a sleeping frame asleep. |
 | Device information and diagnostics | The device page shows firmware and hardware details. Free storage is a numeric measurement in MB. The media player shows the current image as its title. These changes affect templates that read the old sensors or custom attributes. |
-| Controls and actions | Refresh Info can wake the frame. The media player offers Next during a playlist or gallery slideshow. Consolidating duplicate buttons and actions requires migration guidance for existing automations. |
+| Controls and actions | Use Wake (Bluetooth) to wake a frame for local network access. Refresh Info can also wake it when collecting new device information. The media player offers Next during a playlist or gallery slideshow. |
 | Media browser | Open frame galleries directly from the browser root. The built-in gallery appears as **Default gallery**. |
 | Image uploads | Choose an image from Home Assistant media or attach a file in the upload action. Automations can still supply a URL. |
 
@@ -125,7 +125,7 @@ At startup, Home Assistant shows cached readings first, then checks Wi-Fi once i
 
 By default, the **Connectivity** sensor starts using Bluetooth presence once Home Assistant discovers the frame over Bluetooth. If you set up the frame by IP first, Home Assistant matches a later Bluetooth discovery to the same entry by its Bluetooth address. Home Assistant remembers the sighting across restarts. A sleeping frame can advertise while its Wi-Fi is off. If you move the frame out of proxy range, open the integration options and set **Use Bluetooth presence for connectivity** to **Never**. Select **Always** to use sightings before the first sighting.
 
-An on-demand refresh wakes a sleeping frame through a Bluetooth proxy when available. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
+Find **Wake (Bluetooth)** under Configuration on the device page for a frame with a known Bluetooth address. In an automation, call `button.press` on that entity before contacting the frame over the local network. The button uses a connectable Bluetooth proxy and waits for the frame's Wi-Fi connection. **Whistle** sends a keep-alive request to delay inactivity sleep, for example while preparing another upload.
 
 -----
 

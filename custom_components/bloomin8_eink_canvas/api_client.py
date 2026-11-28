@@ -267,24 +267,15 @@ class EinkCanvasApiClient:
             )
             return None
 
-    async def async_ensure_awake(self, *, force_ble: bool = False) -> None:
-        """Best-effort: wake device via BLE and wait until HTTP is reachable.
-
-        - If device is already reachable, returns immediately.
-        - If BLE wake isn't available (no MAC, not connectable, bleak missing), it will just return.
-        - Rate-limited to avoid repeated wake attempts in tight loops.
-
-        Args:
-            force_ble: If True, bypass the automatic wake cooldown.
-                       Intended for explicit user-driven actions (e.g. manual refresh).
-        """
+    async def async_ensure_awake(self, *, force_ble: bool = False) -> bool:
+        """Return whether Wi-Fi is reachable after a possible Bluetooth wake."""
         log_prefix = "BLE wake" if force_ble else "BLE auto-wake"
         if not self._mac_address:
-            return
+            return False
 
         # Fast path: already online.
         if await self._async_http_ping():
-            return
+            return True
 
         now = time.monotonic()
         # Cooldown by default; explicit forced wakes bypass the cooldown.
@@ -297,12 +288,12 @@ class EinkCanvasApiClient:
                         self._mac_address,
                         _BLE_AUTO_WAKE_COOLDOWN_SECONDS - (now - self._last_ble_wake_attempt),
                     )
-                return
+                return False
 
         async with self._ble_wake_lock:
             # Another task may have woken it while we waited for the lock.
             if await self._async_http_ping():
-                return
+                return True
 
             now = time.monotonic()
             if not force_ble:
@@ -314,7 +305,7 @@ class EinkCanvasApiClient:
                         self._mac_address,
                         _BLE_AUTO_WAKE_COOLDOWN_SECONDS - (now - self._last_ble_wake_attempt),
                     )
-                    return
+                    return False
             self._last_ble_wake_attempt = now
 
             if force_ble:
@@ -329,7 +320,7 @@ class EinkCanvasApiClient:
                     log_prefix,
                     result.error or "BLE wake not possible",
                 )
-                return
+                return False
 
             if result.attempted and not result.ok:
                 _LOGGER.warning(
@@ -360,7 +351,7 @@ class EinkCanvasApiClient:
                         time.monotonic() - start,
                         self._http_online_timeout_seconds,
                     )
-                    return
+                    return True
                 await asyncio.sleep(_HTTP_ONLINE_POLL_INTERVAL_SECONDS)
 
             _LOGGER.warning(
@@ -369,6 +360,7 @@ class EinkCanvasApiClient:
                 self._http_online_timeout_seconds,
                 self._host,
             )
+            return False
 
     @property
     def host(self) -> str:

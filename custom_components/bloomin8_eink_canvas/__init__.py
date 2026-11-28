@@ -110,7 +110,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if (
             entity.platform == DOMAIN
             and (
-                (entity.domain == Platform.BUTTON and entity.unique_id.endswith(("_next_image", "_bt_wake")))
+                (entity.domain == Platform.BUTTON and entity.unique_id.endswith("_next_image"))
                 or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info", "_current_image", "_logs")))
             )
         ):

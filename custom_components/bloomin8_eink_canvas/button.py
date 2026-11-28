@@ -4,12 +4,13 @@ from __future__ import annotations
 from homeassistant.components.button import ButtonEntity
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_NAME, EntityCategory
+from homeassistant.const import CONF_HOST, CONF_NAME, EntityCategory, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 
-from .const import DEFAULT_NAME, DOMAIN
+from .const import CONF_MAC_ADDRESS, DEFAULT_NAME, DOMAIN, normalize_bt_mac
 
 
 async def async_setup_entry(
@@ -28,6 +29,31 @@ async def async_setup_entry(
         EinkWhistleButton(hass, config_entry, host, name),
         EinkRefreshButton(hass, config_entry, host, name),
     ]
+
+    if normalize_bt_mac(config_entry.data.get(CONF_MAC_ADDRESS)):
+        wake = EinkBluetoothWakeButton(hass, config_entry, host, name)
+        registry = er.async_get(hass)
+        key = (Platform.BUTTON, DOMAIN, wake.unique_id)
+        if registry.async_get_entity_id(*key) is None and key not in registry.deleted_entities:
+            # Restore entity IDs still referenced by automations before switching to the Bluetooth ID.
+            previous = max(
+                (
+                    entity
+                    for entity in registry.deleted_entities.values()
+                    if entity.domain == Platform.BUTTON
+                    and entity.platform == DOMAIN
+                    and entity.config_entry_id == config_entry.entry_id
+                    and entity.unique_id.endswith("_bt_wake")
+                ),
+                key=lambda entity: entity.modified_at,
+                default=None,
+            )
+            if previous is not None:
+                restored = registry.async_get_or_create(
+                    Platform.BUTTON, DOMAIN, previous.unique_id, config_entry=config_entry
+                )
+                registry.async_update_entity(restored.entity_id, new_unique_id=wake.unique_id)
+        buttons.append(wake)
 
     async_add_entities(buttons)
 
@@ -140,3 +166,18 @@ class EinkRefreshButton(EinkBaseButton):
         info = await runtime.coordinator.async_refresh_frame()
         if info is None:
             raise HomeAssistantError("Could not refresh frame information")
+
+
+class EinkBluetoothWakeButton(EinkBaseButton):
+    """Wake a frame for local network access."""
+
+    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
+        super().__init__(hass, config_entry, host, device_name)
+        self._attr_name = "Wake (Bluetooth)"
+        self._attr_unique_id = f"eink_display_{self._frame_id}_bt_wake"
+        self._attr_icon = "mdi:bluetooth-connect"
+        self._attr_entity_category = EntityCategory.CONFIG
+
+    async def async_press(self) -> None:
+        if not await self._config_entry.runtime_data.api_client.async_ensure_awake(force_ble=True):
+            raise HomeAssistantError("Frame did not become reachable over Wi-Fi after Bluetooth wake")

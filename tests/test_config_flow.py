@@ -206,12 +206,16 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         )
         registry = Mock()
         text = SimpleNamespace(domain="text", platform=integration.DOMAIN, entity_id="text.kitchen")
+        wake = SimpleNamespace(
+            domain="button", platform=integration.DOMAIN,
+            entity_id="button.custom_wake", unique_id=f"eink_display_{HOST}_bt_wake",
+        )
         with (
             patch.object(
                 integration, "Store", return_value=Mock(async_load=AsyncMock(return_value=INFO))
             ),
             patch.object(integration.er, "async_get", return_value=registry),
-            patch.object(integration.er, "async_entries_for_config_entry", return_value=[text]),
+            patch.object(integration.er, "async_entries_for_config_entry", return_value=[text, wake]),
         ):
             self.assertTrue(await integration.async_migrate_entry(self.flow.hass, entry))
         self.flow.hass.config_entries.async_update_entry.assert_called_once_with(

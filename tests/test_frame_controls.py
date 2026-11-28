@@ -1,6 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -8,8 +9,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from PIL import Image
 import voluptuous as vol
 
+from homeassistant.exceptions import HomeAssistantError
+
 from custom_components import bloomin8_eink_canvas as integration
-from custom_components.bloomin8_eink_canvas import button, select
+from custom_components.bloomin8_eink_canvas import api_client, button, select
+from custom_components.bloomin8_eink_canvas.ble_wake import BleWakeResult
 from custom_components.bloomin8_eink_canvas.const import SERVICE_NAMES
 from custom_components.bloomin8_eink_canvas.media_player import EinkDisplayMediaPlayer
 
@@ -31,6 +35,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             add = Mock()
             await button.async_setup_entry(hass, entry, add)
             buttons = {entity.name: entity for entity in add.call_args.args[0]}
+            self.assertNotIn("Wake (Bluetooth)", buttons)
             for name, method in (
                 ("Sleep", "sleep"),
                 ("Reboot", "reboot"),
@@ -47,6 +52,55 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             await player.async_media_next_track()
             api.show_next.assert_awaited_once_with()
             hass.services.async_call.assert_not_called()
+
+    async def test_bluetooth_wake_button_restores_previous_entity_and_waits(self):
+        mac = "AA:BB:CC:DD:EE:FF"
+        old_id = "eink_display_frame.local_bt_wake"
+        old_entity_id = "button.custom_wake"
+        entry = SimpleNamespace(
+            entry_id="frame",
+            data={"host": "192.0.2.1", "mac_address": mac},
+            runtime_data=SimpleNamespace(frame_id=mac, api_client=AsyncMock()),
+        )
+        old = SimpleNamespace(
+            domain="button", platform=integration.DOMAIN, config_entry_id="frame",
+            unique_id=old_id, modified_at=1,
+        )
+        registry = Mock(deleted_entities={("button", integration.DOMAIN, old_id): old})
+        registry.async_get_entity_id.return_value = None
+        registry.async_get_or_create.return_value = SimpleNamespace(entity_id=old_entity_id)
+        add = Mock()
+        with patch.object(button.er, "async_get", return_value=registry):
+            await button.async_setup_entry(Mock(), entry, add)
+
+        wake = next(entity for entity in add.call_args.args[0] if entity.name == "Wake (Bluetooth)")
+        self.assertEqual(wake.entity_category, button.EntityCategory.CONFIG)
+        self.assertEqual(wake.unique_id, f"eink_display_{mac}_bt_wake")
+        registry.async_get_or_create.assert_called_once_with(
+            "button", integration.DOMAIN, old_id, config_entry=entry,
+        )
+        registry.async_update_entity.assert_called_once_with(old_entity_id, new_unique_id=wake.unique_id)
+        ensure_awake = entry.runtime_data.api_client.async_ensure_awake
+        ensure_awake.side_effect = [True, False]
+        await wake.async_press()
+        ensure_awake.assert_awaited_once_with(force_ble=True)
+        with self.assertRaisesRegex(HomeAssistantError, "did not become reachable"):
+            await wake.async_press()
+
+    async def test_forced_bluetooth_wake_waits_for_reachability(self):
+        hass = Mock()
+        mac = "AA:BB:CC:DD:EE:FF"
+        with patch.object(api_client, "async_get_clientsession"):
+            client = api_client.EinkCanvasApiClient(hass, "192.0.2.1", mac_address=mac, ble_wake_wait_seconds=0)
+        client._last_ble_wake_attempt = monotonic()
+        ping = AsyncMock(side_effect=[False, False, True])
+        with (
+            patch.object(client, "_async_http_ping", ping),
+            patch.object(api_client, "async_ble_wake", new_callable=AsyncMock, return_value=BleWakeResult(True, True)) as wake,
+        ):
+            self.assertTrue(await client.async_ensure_awake(force_ble=True))
+        wake.assert_awaited_once_with(hass, mac, on_connected=None)
+        self.assertEqual(ping.await_count, 3)
 
     async def test_play_image_entity_uses_a_snapshot(self):
         entry = Mock()

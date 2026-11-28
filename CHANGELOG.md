@@ -52,7 +52,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ### Frame controls
 - Replace calls to the removed `update_settings` action with `select.select_option` on Sleep Duration, Max Idle Time, or Wake Sensitivity. Use one call per setting and choose a preset from the entity’s options.
 - Replace the removed `show_next` action with `media_player.media_next_track`. Replace `sleep`, `reboot`, `clear_screen`, `whistle`, and `refresh_device_info` with `button.press` targeting the corresponding frame button.
-- Refresh Info also replaces the Wake (Bluetooth) button. Buttons and settings selects target the selected frame.
+- Find Wake (Bluetooth) under Configuration. Use `button.press` to wake the selected frame and wait for Wi-Fi before sending a local network request.
 - The media player uses the device name. Use dedicated sensors and standard media player attributes in templates that used custom attributes. Integration messages are available in the Home Assistant log.
 - Free storage appears under Diagnostics and reports a numeric measurement in MB. Update templates that parsed the old Storage state.
 - Find Sleep, Whistle, and Clear Screen under Configuration on the device page.
