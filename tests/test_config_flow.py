@@ -126,7 +126,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.wake.assert_not_awaited()
         self.read.assert_not_awaited()
 
-        def connect(hass, address, *, read_ip, on_connected):
+        def connect(hass, address, *, read_ip, on_connected, on_ssid):
             on_connected(address)
             return self.wake.return_value
 
@@ -135,7 +135,8 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertIs(result["data"]["bluetooth_reached"], True)
         scan.assert_not_called()
         self.wake.assert_awaited_once_with(
-            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection,
+            on_ssid=self.flow._record_ssid,
         )
         self.assertEqual(result["data"]["host"], HOST)
 
@@ -147,7 +148,8 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["data"]["host"], HOST)
         self.assertEqual(delay.await_count, 2)
         self.wake.assert_awaited_once_with(
-            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection,
+            on_ssid=self.flow._record_ssid,
         )
 
     async def test_reported_ip_is_editable_after_failed_connection(self):
@@ -163,6 +165,24 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.read.return_value = INFO
         result = await self.flow.async_step_manual({"host": "192.0.2.2"})
         self.assertEqual(result["data"]["host"], "192.0.2.2")
+
+    async def test_reported_network_survives_ip_timeout_or_unreachable_host(self):
+        self.flow._ble_address = MAC
+        self.read.return_value = None
+
+        async def wake(*args, on_ssid, **kwargs):
+            on_ssid("Kitchen Wi-Fi")
+            if not self.wake.return_value.ip_address:
+                await asyncio.Future()
+            return self.wake.return_value
+
+        self.wake.side_effect = wake
+        for host in (None, HOST):
+            with self.subTest(host=host), patch.object(flow, "DISCOVERY_TIMEOUT", 0.01), patch.object(flow, "HTTP_READY_TIMEOUT", 0.01):
+                self.wake.return_value.ip_address = host
+                result = await self.flow.async_step_bluetooth_confirm({})
+                self.assertEqual(result["errors"], {"base": "frame_wifi_unreachable"})
+                self.assertEqual(result["description_placeholders"], {"ssid": "Kitchen Wi-Fi"})
 
     async def test_bluetooth_timeout_opens_manual_form(self):
         self.flow._ble_address = MAC
@@ -442,7 +462,8 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             (await self.flow.async_step_user({"discovered_device": MAC}))["data"]["host"], HOST
         )
         self.wake.assert_awaited_once_with(
-            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection,
+            on_ssid=self.flow._record_ssid,
         )
         scan.assert_awaited_once_with(self.flow.hass, 10)
 

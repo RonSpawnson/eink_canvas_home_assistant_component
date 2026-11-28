@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from ipaddress import IPv4Address
 
@@ -79,7 +80,10 @@ class FrameBluetoothClient:
     async def connect_wifi(self, ssid: str, password: str) -> None:
         await self._send("connWiFi", ssid=ssid, pwd=password)
 
-    async def get_info(self, *, wait_for_ip: bool = False, ssid: str | None = None) -> dict:
+    async def get_info(
+        self, *, wait_for_ip: bool = False, ssid: str | None = None,
+        on_ssid: Callable[[str], None] | None = None,
+    ) -> dict:
         """Read the greeting. During setup, wait for Wi-Fi to acquire an address."""
         async with asyncio.timeout(10), self._replies("greet") as replies:
             while True:
@@ -90,6 +94,9 @@ class FrameBluetoothClient:
                             data = (await replies.get()).get("data")
                             if not isinstance(data, dict):
                                 continue
+                            network = data.get("connecting") or data.get("ssid")
+                            if on_ssid and isinstance(network, str) and network:
+                                on_ssid(network)
                             if ssid is not None and data.get("ssid") != ssid:
                                 continue
                             if not wait_for_ip:

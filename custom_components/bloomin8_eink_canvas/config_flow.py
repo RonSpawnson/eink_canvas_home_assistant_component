@@ -110,6 +110,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 8
 
     def __init__(self) -> None:
+        self._reported_ssid: str | None = None
         self._connected_address: str | None = None
         self._ble_address: str | None = None
         self._bluetooth_addresses: set[str] = set()
@@ -203,6 +204,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def _record_connection(self, address: str) -> None:
         self._connected_address = address
 
+    @callback
+    def _record_ssid(self, ssid: str) -> None:
+        # A greeting can name the network before the frame has an IP address.
+        self._reported_ssid = ssid
+
     async def async_step_wifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         assert self._ble_address is not None
         errors = {}
@@ -235,18 +241,15 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         try:
             async with asyncio.timeout(DISCOVERY_TIMEOUT):
                 result = await async_ble_wake(
-                    self.hass, self._ble_address, read_ip=True, on_connected=self._record_connection
+                    self.hass, self._ble_address, read_ip=True, on_connected=self._record_connection,
+                    on_ssid=self._record_ssid,
                 )
                 host = result.ip_address
         except TimeoutError:
             host = None
         if host:
             return await self._host_form("manual", {CONF_HOST: host}, already_woken=True)
-        return self.async_show_form(
-            step_id="manual",
-            data_schema=vol.Schema({vol.Required(CONF_HOST): str}),
-            errors={"base": "discovery_failed"},
-        )
+        return await self._host_form("manual", None, already_woken=True)
 
     async def _finish(
         self, frame: _DiscoveredCandidate, entry: config_entries.ConfigEntry | None = None
@@ -319,6 +322,13 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "wrong_device"
             else:
                 return await self._finish(frame, entry)
+        placeholders = {}
+        if already_woken and (user_input is None or errors.get("base") == ERROR_CANNOT_CONNECT):
+            if self._reported_ssid:
+                errors["base"] = "frame_wifi_unreachable"
+                placeholders["ssid"] = self._reported_ssid
+            elif user_input is None:
+                errors["base"] = "discovery_failed"
         schema = vol.Schema({vol.Required(CONF_HOST): str})
         return self.async_show_form(
             step_id=step,
@@ -326,6 +336,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 schema, user_input if user_input is not None else entry.data if entry else None
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
 

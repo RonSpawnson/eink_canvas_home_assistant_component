@@ -25,6 +25,7 @@ class BleWakeResult:
 
 async def async_ble_wake(
     hass: HomeAssistant, mac_address: str, *, read_ip: bool = False,
+    on_ssid: Callable[[str], None] | None = None,
     wifi: tuple[str, str] | None = None,
     on_connected: Callable[[str], None] | None = None,
 ) -> BleWakeResult:
@@ -55,7 +56,7 @@ async def async_ble_wake(
                 await frame.connect_wifi(*wifi)
                 ip = (await frame.get_info(wait_for_ip=True, ssid=wifi[0]))["sip"]
             else:
-                ip = (await frame.get_info(wait_for_ip=True))["sip"] if read_ip else None
+                ip = (await frame.get_info(wait_for_ip=True, on_ssid=on_ssid))["sip"] if read_ip else None
             return BleWakeResult(True, True, ip_address=ip)
         except Exception as err:
             last_error = f"{path.scanner.name}: {type(err).__name__}: {err}"

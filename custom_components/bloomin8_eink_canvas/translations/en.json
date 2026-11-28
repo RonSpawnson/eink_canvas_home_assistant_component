@@ -44,6 +44,7 @@
             "cannot_connect": "Failed to connect to device",
             "invalid_auth": "Invalid authentication",
             "unknown": "Unexpected error occurred",
+            "frame_wifi_unreachable": "The frame reported the Wi-Fi network “{ssid}”, but Home Assistant could not reach it after waking it. Check that this is the correct network and that the frame can connect to it.",
             "discovery_failed": "Could not read the Wi-Fi address over Bluetooth. Enter its IP address to continue.",
             "wrong_device": "This IP address belongs to a different frame.",
             "wifi_join_failed": "Could not verify the frame on this Wi-Fi network. Check the credentials, proxy range, and network access from Home Assistant."
