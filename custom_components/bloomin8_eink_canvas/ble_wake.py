@@ -25,6 +25,7 @@ class BleWakeResult:
 
 async def async_ble_wake(
     hass: HomeAssistant, mac_address: str, *, read_ip: bool = False,
+    wifi: tuple[str, str] | None = None,
     on_connected: Callable[[str], None] | None = None,
 ) -> BleWakeResult:
     if not mac_address or "bluetooth" not in hass.config.components:
@@ -48,7 +49,13 @@ async def async_ble_wake(
                 on_connected(mac_address)
             frame = FrameBluetoothClient(client)
             await frame.wake()
-            ip = (await frame.get_info(wait_for_ip=True))["sip"] if read_ip else None
+            if wifi is not None:
+                # Allow the Wi-Fi processor to start before sending the join command.
+                await asyncio.sleep(5)
+                await frame.connect_wifi(*wifi)
+                ip = (await frame.get_info(wait_for_ip=True, ssid=wifi[0]))["sip"]
+            else:
+                ip = (await frame.get_info(wait_for_ip=True))["sip"] if read_ip else None
             return BleWakeResult(True, True, ip_address=ip)
         except Exception as err:
             last_error = f"{path.scanner.name}: {type(err).__name__}: {err}"

@@ -71,12 +71,15 @@ class FrameBluetoothClient:
         finally:
             await self._client.stop_notify(notify)
 
-    async def _send(self, command: str) -> None:
+    async def _send(self, command: str, **fields: str) -> None:
         char = self._characteristic(normalize_uuid_16(0xFFF2))
-        payload = json.dumps({"cmd": command}, separators=(",", ":")).encode()
+        payload = json.dumps({"cmd": command, **fields}, separators=(",", ":")).encode()
         await self._client.write_gatt_char(char, payload + b"\r\n", response=False)
 
-    async def get_info(self, *, wait_for_ip: bool = False) -> dict:
+    async def connect_wifi(self, ssid: str, password: str) -> None:
+        await self._send("connWiFi", ssid=ssid, pwd=password)
+
+    async def get_info(self, *, wait_for_ip: bool = False, ssid: str | None = None) -> dict:
         """Read the greeting. During setup, wait for Wi-Fi to acquire an address."""
         async with asyncio.timeout(10), self._replies("greet") as replies:
             while True:
@@ -86,6 +89,8 @@ class FrameBluetoothClient:
                         while True:
                             data = (await replies.get()).get("data")
                             if not isinstance(data, dict):
+                                continue
+                            if ssid is not None and data.get("ssid") != ssid:
                                 continue
                             if not wait_for_ip:
                                 return data

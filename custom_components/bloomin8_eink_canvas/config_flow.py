@@ -56,6 +56,7 @@ class _DiscoveredCandidate:
     name: str | None
     sn: str
     bt_mac_norm: str
+    ssid: str | None = None
 
 
 def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> bool:
@@ -88,7 +89,7 @@ async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | 
     sn = info.get("sn")
     if not mac or not isinstance(sn, str) or not sn.strip():
         return None
-    return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac)
+    return _DiscoveredCandidate(host, info.get("name"), sn.strip(), mac, info.get("sta_ssid"))
 
 
 async def _read_frame_after_wake(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | None:
@@ -144,9 +145,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(
                 step_id="bluetooth_confirm",
-                data_schema=vol.Schema({}),
+                data_schema=vol.Schema({vol.Optional("configure_wifi", default=False): bool}),
                 description_placeholders={"name": self.context["title_placeholders"]["name"]},
             )
+        if user_input.get("configure_wifi"):
+            return await self.async_step_wifi()
         return await self._wake_and_discover()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -156,6 +159,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_manual()
             if selected in self._bluetooth_addresses:
                 self._ble_address = selected
+                if user_input.get("configure_wifi"):
+                    return await self.async_step_wifi()
                 return await self._wake_and_discover()
 
         labels: dict[str, str] = {}
@@ -188,7 +193,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             translation_key=CONF_DISCOVERED_DEVICE,
                             mode=selector.SelectSelectorMode.LIST,
                         )
-                    )
+                    ),
+                    vol.Optional("configure_wifi", default=False): bool,
                 }
             ),
         )
@@ -196,6 +202,33 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @callback
     def _record_connection(self, address: str) -> None:
         self._connected_address = address
+
+    async def async_step_wifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        assert self._ble_address is not None
+        errors = {}
+        if user_input is not None:
+            ssid = user_input["ssid"]
+            result = await async_ble_wake(
+                self.hass, self._ble_address, wifi=(ssid, user_input.get("password", "")),
+                on_connected=self._record_connection,
+            )
+            if result.ip_address:
+                frame = await _read_frame_after_wake(self.hass, result.ip_address)
+                if frame and frame.bt_mac_norm == self._ble_address and frame.ssid == ssid:
+                    return await self._finish(frame)
+            errors["base"] = "wifi_join_failed"
+        schema = vol.Schema({
+            vol.Required("ssid"): str,
+            vol.Optional("password"): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+        })
+        return self.async_show_form(
+            step_id="wifi", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {"ssid": user_input["ssid"]} if user_input else None
+            ),
+        )
 
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
