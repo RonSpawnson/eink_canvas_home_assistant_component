@@ -9,7 +9,7 @@ from custom_components.bloomin8_eink_canvas import binary_sensor
 
 class ConnectivityTests(TestCase):
     def test_sleep_presence_and_loss(self):
-        entry = Mock(data={"host": "frame.local", "mac_address": "AA:BB:CC:DD:EE:FF"})
+        entry = Mock(options={}, data={"host": "frame.local", "mac_address": "AA:BB:CC:DD:EE:FF"})
         sensor = binary_sensor.FrameConnectivity(entry)
         sensor.hass = Mock()
         sensor.hass.config.components = {"bluetooth"}
@@ -26,7 +26,15 @@ class ConnectivityTests(TestCase):
             self.assertFalse(sensor.is_on)
             self.assertTrue(sensor.available)
             present.return_value = False
+            self.assertTrue(sensor.available)
+            present.assert_not_called()
+            entry.data["bluetooth_reached"] = True
             self.assertFalse(sensor.available)
+            entry.options = {"bluetooth_presence": "never"}
+            self.assertTrue(sensor.available)
+            entry.options = {"bluetooth_presence": "always"}
+            self.assertFalse(sensor.available)
+            entry.options = {}
             coordinator.last_successful_update = dt_util.utcnow()
             self.assertTrue(sensor.available)
             self.assertTrue(sensor.is_on)

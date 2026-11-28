@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -62,6 +63,7 @@ class EinkCanvasApiClient:
         host: str,
         *,
         mac_address: str | None = None,
+        on_ble_connected: Callable[[str], None] | None = None,
         ble_wake_wait_seconds: int = 10,
         http_online_timeout_seconds: int = 30,
     ) -> None:
@@ -70,6 +72,7 @@ class EinkCanvasApiClient:
         self._host = host
         self._session = async_get_clientsession(hass)
 
+        self._on_ble_connected = on_ble_connected
         self._mac_address = (mac_address or "").strip()
         self._ble_wake_wait_seconds = int(ble_wake_wait_seconds)
         self._http_online_timeout_seconds = int(http_online_timeout_seconds)
@@ -312,7 +315,7 @@ class EinkCanvasApiClient:
             else:
                 _LOGGER.debug("Auto-waking device via BLE: %s", self._mac_address)
 
-            result = await async_ble_wake(self._hass, self._mac_address)
+            result = await async_ble_wake(self._hass, self._mac_address, on_connected=self._on_ble_connected)
             if not result.attempted:
                 _LOGGER.debug(
                     "%s skipped: %s",

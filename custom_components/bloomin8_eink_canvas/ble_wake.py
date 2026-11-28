@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from homeassistant.components import bluetooth
@@ -23,7 +24,8 @@ class BleWakeResult:
 
 
 async def async_ble_wake(
-    hass: HomeAssistant, mac_address: str, *, read_ip: bool = False
+    hass: HomeAssistant, mac_address: str, *, read_ip: bool = False,
+    on_connected: Callable[[str], None] | None = None,
 ) -> BleWakeResult:
     if not mac_address or "bluetooth" not in hass.config.components:
         return BleWakeResult(False, False, "Bluetooth address or integration unavailable")
@@ -42,6 +44,8 @@ async def async_ble_wake(
             client = connector.client(path.ble_device, timeout=6)
             await asyncio.wait_for(client.connect(pair=False), timeout=6)
             connected = True
+            if on_connected is not None:
+                on_connected(mac_address)
             frame = FrameBluetoothClient(client)
             await frame.wake()
             ip = (await frame.get_info(wait_for_ip=True))["sip"] if read_ip else None

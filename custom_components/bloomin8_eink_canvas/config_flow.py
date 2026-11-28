@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from typing import Any
 import voluptuous as vol
@@ -21,6 +20,8 @@ from .const import (
     DOMAIN,
     CONF_NAME,
     CONF_MAC_ADDRESS,
+    CONF_BLUETOOTH_PRESENCE,
+    CONF_BLUETOOTH_REACHED,
     DEFAULT_NAME,
     normalize_bt_mac,
     CONF_ORIENTATION,
@@ -39,9 +40,6 @@ from .const import (
     BLE_MANUFACTURER_ID,
     BLE_SERVICE_UUIDS,
 )
-
-_LOGGER = logging.getLogger(__name__)
-
 
 CONF_DISCOVERED_DEVICE = "discovered_device"
 DISCOVERY_TIMEOUT = 10
@@ -78,23 +76,6 @@ def _is_probably_bloomin8(service_info: bluetooth.BluetoothServiceInfoBleak) -> 
     return name.startswith("bloomin8")
 
 
-async def _async_ble_wake_and_wait(hass: HomeAssistant, mac_address: str) -> None:
-    """Try to wake the device via BLE, then wait for Wi-Fi/HTTP to come up.
-
-    Best-effort: failures are logged and the config flow continues.
-    """
-    mac_address = (mac_address or "").strip()
-    if not mac_address:
-        return
-
-    result = await async_ble_wake(hass, mac_address)
-    if result.attempted:
-        # Give the device time to bring up Wi‑Fi/HTTP after the BLE wake pulse.
-        _LOGGER.debug("ConfigFlow BLE wake attempted; waiting ~10s for Wi-Fi/HTTP")
-        await asyncio.sleep(10)
-        _LOGGER.debug("ConfigFlow BLE wake wait finished")
-
-
 async def _read_frame(hass: HomeAssistant, host: str) -> _DiscoveredCandidate | None:
     info = await EinkCanvasApiClient(hass, host).get_device_info(
         wake=True, timeout=3, log_errors=False
@@ -128,6 +109,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 8
 
     def __init__(self) -> None:
+        self._connected_address: str | None = None
         self._ble_address: str | None = None
         self._bluetooth_addresses: set[str] = set()
 
@@ -136,7 +118,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
-        return ImageOptionsFlow()
+        return FrameOptionsFlow()
 
     async def async_step_bluetooth(
         self, discovery_info: bluetooth.BluetoothServiceInfoBleak
@@ -209,11 +191,17 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    @callback
+    def _record_connection(self, address: str) -> None:
+        self._connected_address = address
+
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
         try:
             async with asyncio.timeout(DISCOVERY_TIMEOUT):
-                result = await async_ble_wake(self.hass, self._ble_address, read_ip=True)
+                result = await async_ble_wake(
+                    self.hass, self._ble_address, read_ip=True, on_connected=self._record_connection
+                )
                 host = result.ip_address
         except TimeoutError:
             host = None
@@ -230,6 +218,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
         data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
+        if self._connected_address == frame.bt_mac_norm:
+            data[CONF_BLUETOOTH_REACHED] = True
         existing = await self.async_set_unique_id(frame.bt_mac_norm, raise_on_progress=False)
         if existing and existing is not entry:
             return self.async_abort(reason="already_configured")
@@ -278,7 +268,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 entry.data.get(CONF_MAC_ADDRESS) if entry else None
             )
             if frame is None and wake_address and not already_woken:
-                await _async_ble_wake_and_wait(self.hass, wake_address)
+                result = await async_ble_wake(
+                    self.hass, wake_address, on_connected=self._record_connection
+                )
+                if result.attempted:
+                    await asyncio.sleep(10)
                 frame = await _read_frame(self.hass, host)
             if frame is None:
                 errors["base"] = ERROR_CANNOT_CONNECT
@@ -296,7 +290,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-class ImageOptionsFlow(config_entries.OptionsFlow):
+class FrameOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
@@ -305,6 +299,11 @@ class ImageOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    vol.Required(
+                        CONF_BLUETOOTH_PRESENCE, default=options.get(CONF_BLUETOOTH_PRESENCE, "auto")
+                    ): selector.SelectSelector(selector.SelectSelectorConfig(
+                        options=["auto", "always", "never"], translation_key=CONF_BLUETOOTH_PRESENCE,
+                    )),
                     vol.Required(
                         CONF_ORIENTATION, default=options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
                     ): vol.In([ORIENTATION_PORTRAIT, ORIENTATION_LANDSCAPE]),

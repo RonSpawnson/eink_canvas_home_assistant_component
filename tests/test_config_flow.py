@@ -82,9 +82,17 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.wake.assert_not_awaited()
         self.read.assert_not_awaited()
 
+        def connect(hass, address, *, read_ip, on_connected):
+            on_connected(address)
+            return self.wake.return_value
+
+        self.wake.side_effect = connect
         result = await self.flow.async_step_bluetooth_confirm({})
+        self.assertIs(result["data"]["bluetooth_reached"], True)
         scan.assert_not_called()
-        self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
+        self.wake.assert_awaited_once_with(
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+        )
         self.assertEqual(result["data"]["host"], HOST)
 
     async def test_selected_frame_starts_http_after_wake(self):
@@ -94,7 +102,9 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             result = await self.flow.async_step_user({"discovered_device": MAC})
         self.assertEqual(result["data"]["host"], HOST)
         self.assertEqual(delay.await_count, 2)
-        self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
+        self.wake.assert_awaited_once_with(
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+        )
 
     async def test_reported_ip_is_editable_after_failed_connection(self):
         self.flow._ble_address = MAC
@@ -138,7 +148,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         result = await options.async_step_init()
         defaults = result["data_schema"]({})
         self.assertEqual(
-            defaults, {"orientation": "portrait", "fill_mode": "auto", "contain_color": "white"}
+            defaults, {"bluetooth_presence": "auto", "orientation": "portrait", "fill_mode": "auto", "contain_color": "white"}
         )
         selected = {**defaults, "fill_mode": "cover"}
         self.assertEqual((await options.async_step_init(selected))["data"], selected)
@@ -202,7 +212,15 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         with patch.object(
             flow.bluetooth, "async_scanner_devices_by_address", return_value=[local, proxy]
         ):
-            result = await ble_wake.async_ble_wake(hass, MAC)
+            reached = Mock()
+            client.connect.side_effect = OSError("Out of range")
+            result = await ble_wake.async_ble_wake(hass, MAC, on_connected=reached)
+            self.assertFalse(result.ok)
+            reached.assert_not_called()
+            client.connect.side_effect = None
+            client.disconnect.reset_mock()
+            result = await ble_wake.async_ble_wake(hass, MAC, on_connected=reached)
+            reached.assert_called_once_with(MAC)
         self.assertTrue(result.ok)
         local.scanner.connector.client.assert_not_called()
         self.assertEqual(
@@ -315,6 +333,32 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         )
         hass.config_entries.async_schedule_reload.assert_called_once_with("id")
 
+    async def test_existing_entry_remembers_first_proxy_connection(self):
+        hass = self.flow.hass
+        hass.data = {}
+        entry = Mock(entry_id="id", data={"host": HOST, "mac_address": MAC}, title="Kitchen")
+        entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name, **kwargs: asyncio.create_task(coro)
+        )
+        coordinator = Mock(data=None, async_load_cached_data=AsyncMock(), async_refresh=AsyncMock())
+        hass.config_entries.async_forward_entry_setups = AsyncMock()
+        update = hass.config_entries.async_update_entry
+        update.side_effect = lambda entry, *, data: setattr(entry, "data", data)
+        with (
+            patch.object(integration, "EinkCanvasApiClient") as api,
+            patch.object(integration.dr, "async_get"),
+            patch.object(integration, "EinkCanvasDeviceInfoCoordinator", return_value=coordinator),
+        ):
+            await integration.async_setup_entry(hass, entry)
+            await asyncio.sleep(0)
+        connected = api.call_args.kwargs["on_ble_connected"]
+        update.assert_not_called()
+        connected(MAC)
+        connected(MAC)
+        update.assert_called_once_with(
+            entry, data={"host": HOST, "mac_address": MAC, "bluetooth_reached": True}
+        )
+
     async def test_user_scans_once_and_only_wakes_selection(self):
         other = "11:22:33:44:55:66"
         self.flow.hass.config.components = {"bluetooth"}
@@ -342,7 +386,9 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.flow.async_step_user({"discovered_device": MAC}))["data"]["host"], HOST
         )
-        self.wake.assert_awaited_once_with(self.flow.hass, MAC, read_ip=True)
+        self.wake.assert_awaited_once_with(
+            self.flow.hass, MAC, read_ip=True, on_connected=self.flow._record_connection
+        )
         scan.assert_awaited_once_with(self.flow.hass, 10)
 
     async def test_user_goes_to_manual_when_no_new_frames(self):

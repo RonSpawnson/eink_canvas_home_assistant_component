@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Bluetooth presence
+- The Connectivity sensor uses Bluetooth sightings after the first successful proxy connection. You can override this in the integration options.
+
 ### Startup
 - Show cached frame readings before checking Wi-Fi in the background.
 

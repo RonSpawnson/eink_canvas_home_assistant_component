@@ -32,6 +32,7 @@ from .const import (
     DOMAIN,
     DEFAULT_NAME,
     CONF_MAC_ADDRESS,
+    CONF_BLUETOOTH_REACHED,
     normalize_bt_mac,
     CONF_ORIENTATION,
     CONF_FILL_MODE,
@@ -140,11 +141,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 
     mac_address = (entry.data.get(CONF_MAC_ADDRESS) or "").strip()
 
+    @callback
+    def record_ble_connection(address: str) -> None:
+        if entry.data.get(CONF_MAC_ADDRESS) == address and not entry.data.get(CONF_BLUETOOTH_REACHED):
+            hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_BLUETOOTH_REACHED: True})
+
     # Create API client
     api_client = EinkCanvasApiClient(
         hass,
         host,
         mac_address=mac_address,
+        on_ble_connected=record_ble_connection,
     )
 
     # Centralize device-info fetching (no polling — push-only for battery savings).

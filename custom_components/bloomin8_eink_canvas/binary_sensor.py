@@ -11,7 +11,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_MAC_ADDRESS, DOMAIN
+from .const import CONF_BLUETOOTH_PRESENCE, CONF_BLUETOOTH_REACHED, CONF_MAC_ADDRESS, DOMAIN
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -47,7 +47,9 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
     @property
     def available(self) -> bool:
         address = self._entry.data.get(CONF_MAC_ADDRESS)
-        if address and "bluetooth" in self.hass.config.components:
+        mode = self._entry.options.get(CONF_BLUETOOTH_PRESENCE, "auto")
+        track = mode == "always" or (mode == "auto" and self._entry.data.get(CONF_BLUETOOTH_REACHED))
+        if track and address and "bluetooth" in self.hass.config.components:
             if bluetooth.async_address_present(self.hass, address, connectable=False):
                 return True
             # Without a BLE sighting, even a frame configured to stay awake

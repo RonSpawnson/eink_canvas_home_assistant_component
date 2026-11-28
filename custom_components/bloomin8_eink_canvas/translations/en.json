@@ -70,6 +70,13 @@
                 "black": "Black"
             }
         },
+        "bluetooth_presence": {
+            "options": {
+                "auto": "After first successful Bluetooth connection",
+                "always": "Always",
+                "never": "Never"
+            }
+        },
         "discovered_device": {
             "options": {
                 "manual": "Enter IP address manually"
@@ -79,13 +86,15 @@
     "options": {
         "step": {
             "init": {
-                "title": "Image processing",
+                "title": "Frame options",
                 "data": {
+                    "bluetooth_presence": "Use Bluetooth presence for connectivity",
                     "orientation": "Display Orientation",
                     "fill_mode": "Image Fill Mode",
                     "contain_color": "Background Color"
                 },
                 "data_description": {
+                    "bluetooth_presence": "Controls the Connectivity sensor. The frame can still wake over Bluetooth in all modes.",
                     "orientation": "Select portrait or landscape based on how your frame is mounted",
                     "fill_mode": "Auto: cover if same orientation, contain if different. Cover: crop to fill. Contain: fit with background color",
                     "contain_color": "Background color used when image doesn't fill the screen (contain mode)"

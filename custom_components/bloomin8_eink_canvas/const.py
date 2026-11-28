@@ -47,6 +47,8 @@ CONF_FILL_MODE = "fill_mode"
 CONF_CONTAIN_COLOR = "contain_color"
 
 CONF_MAC_ADDRESS = "mac_address"
+CONF_BLUETOOTH_REACHED = "bluetooth_reached"
+CONF_BLUETOOTH_PRESENCE = "bluetooth_presence"
 
 def normalize_bt_mac(address: str | None) -> str | None:
     if not isinstance(address, str):
