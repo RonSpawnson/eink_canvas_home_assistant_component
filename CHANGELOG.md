@@ -36,10 +36,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Manage frame galleries, upload images, and edit and reorder playlists from the BLOOMIN8 sidebar panel.
 - Browse cached photo previews and playlists while the frame sleeps. Use Refresh library to fetch changes from the frame.
 - Open frames, galleries, and playlists on separate pages. Select photos for deletion from the gallery actions menu. New playlist photos default to three hours.
-- The panel syncs a frame's library on first open and shows a full-screen progress view during sync. Use the breadcrumb toolbar to return to a frame, gallery list, or playlist list.
-- On mobile, the breadcrumb toolbar fits on one line. Open the ellipsis menu to find earlier pages.
-- Open a frame's Library to see playlist covers and photos. Select the frame name in the breadcrumb to return to the Library.
-- Use the breadcrumb and refresh controls from one toolbar. On mobile, refresh uses an icon.
+- The panel syncs a frame's library on first open and shows a full-screen progress view during sync.
+- Open a frame's Library to see playlist covers and photos. Select the frame name in the toolbar to switch frames.
+- Galleries and playlists open full-screen on mobile and in dialogs on desktop. Use Back or Close to return to the Library.
+- Add photos from the Library toolbar. Open Library actions to refresh the library.
 - Tap gallery photos to preview them before sending them to the canvas. Select photos in the playlist picker, then select Add. Edit photo durations in hours.
 - Preview uploads and choose how the photo fits the canvas. Keep the original framing for already-edited photos.
 

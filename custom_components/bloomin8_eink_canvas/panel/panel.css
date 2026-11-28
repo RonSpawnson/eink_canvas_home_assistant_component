@@ -30,7 +30,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-.breadcrumb-toolbar {
+.library-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -44,9 +44,7 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: 20px; letter-spacing: .055em; }
 h2 { font-size: 20px; overflow-wrap: anywhere; }
 h3 { font-size: 16px; }
-.menu, .refresh { flex: none; }
-.menu { width: 36px; padding: 0; font-size: 22px; }
-.refresh-icon { display: none; }
+.menu { flex: none; width: 36px; padding: 0; font-size: 22px; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
 
@@ -78,13 +76,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
   gap: 8px;
   flex-wrap: wrap;
 }
+.library-actions { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
 
-.breadcrumbs { flex: 1; min-width: 0; }
-.breadcrumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; list-style: none; margin: 0; padding: 0; }
-.breadcrumbs li { display: inline-flex; gap: 4px; align-items: center; overflow-wrap: anywhere; }
-.breadcrumbs li + li::before { content: "/"; color: var(--muted); }
-.breadcrumbs button { border: 0; color: var(--accent); background: transparent; padding: 2px 4px; }
-.breadcrumbs .breadcrumb-overflow { display: none; }
 .section-header { justify-content: space-between; margin-bottom: 12px; }
 .message, .loading { margin-bottom: 12px; color: var(--muted); }
 .message.error { color: var(--danger); }
@@ -157,6 +150,34 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
   background: var(--surface);
   white-space: nowrap;
 }
+.frame-menu { min-width: 0; }
+.frame-menu summary {
+  display: flex;
+  gap: 10px;
+  padding: 0 5px;
+  border: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+.frame-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.frame-menu .overflow-items {
+  inset-inline: 0 auto;
+  flex-direction: column;
+  width: max-content;
+  max-width: calc(100vw - 72px);
+  max-height: 50dvh;
+  overflow: auto;
+}
+.frame-menu .overflow-items button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.frame-menu button[aria-current="true"] { color: var(--accent); background: var(--selected); }
 .trash, .danger { color: var(--danger); }
 .trash { display: grid; place-items: center; min-width: 36px; padding: 4px; }
 .image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr)); gap: 12px; }
@@ -167,7 +188,6 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
 .selectable { position: relative; cursor: pointer; }
 .selectable input { position: absolute; inset: 6px 6px auto auto; min-height: auto; width: 22px; height: 22px; accent-color: var(--danger); }
 .thumbnail img, .item-preview img { width: 100%; height: 100%; object-fit: contain; }
-.library-title { font-size: 26px; margin-bottom: 10px; }
 .library-link {
   display: inline-flex;
   align-items: center;
@@ -234,20 +254,33 @@ button[type="submit"] { background: var(--accent); color: var(--accent-text); bo
 }
 .photo-preview-trigger { width: 100%; padding: 0; border: 0; border-radius: 0; }
 .photo-preview-trigger:focus-visible { outline-offset: -3px; }
-.photo-dialog {
-  width: min(720px, calc(100% - 24px));
+.photo-dialog, .library-dialog {
   max-height: calc(100% - 24px);
   padding: 16px;
+  overscroll-behavior: contain;
   color: inherit;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
 }
-.photo-dialog::backdrop { background: #0008; }
+.photo-dialog { width: min(720px, calc(100% - 24px)); }
+.library-dialog { width: min(960px, calc(100% - 24px)); }
+.library-dialog > section { padding: 0; border: 0; border-radius: 0; }
+.library-dialog > section > :first-child, .library-dialog[data-view="picker"] > .section-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding-block: 4px;
+}
+.dialog-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dialog-heading h2:focus { outline: none; }
+.dialog-back { flex: none; width: 36px; padding: 0; font-size: 22px; line-height: 1; }
+.photo-dialog::backdrop, .library-dialog::backdrop { background: #0008; }
 .photo-preview img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: 8px; }
 .photo-preview wa-button { display: block; width: max-content; margin: 12px auto 0; }
-.upload-framing { display: block; margin: 12px 0; }
-.upload-framing select { display: block; width: 100%; margin-top: 4px; }
+.upload-field { display: block; margin: 12px 0; }
+.upload-field select { display: block; width: 100%; margin-top: 4px; }
 .upload-canvas {
   width: min(100%, calc(48dvh * var(--canvas-ratio)));
   aspect-ratio: var(--canvas-ratio);
@@ -282,30 +315,18 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 .save { margin-top: 12px; }
 
 @media (max-width: 680px) {
-  .breadcrumb-toolbar { padding-inline: 12px; gap: 8px; }
-  .refresh { width: 36px; padding: 0; }
-  .refresh-label { display: none; }
-  .refresh-icon { display: inline; font-size: 21px; line-height: 1; }
-  .breadcrumbs ol { flex-wrap: nowrap; }
-  .breadcrumbs li { min-width: 0; }
-  .breadcrumbs li > :is(button, span) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .library-toolbar { padding-inline: 12px; gap: 8px; }
+  .library-dialog, .photo-dialog {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 12px;
+    border: 0;
+    border-radius: 0;
   }
-  .breadcrumbs .breadcrumb-ancestor { display: none; }
-  .breadcrumbs .breadcrumb-overflow { display: inline-flex; flex-shrink: 0; }
-  .breadcrumbs li + .breadcrumb-overflow::before { content: none; }
-  .breadcrumb-overflow summary { border: 0; color: var(--accent); }
-  .breadcrumb-overflow .overflow-items {
-    inset-inline: 0 auto;
-    flex-direction: column;
-    width: max-content;
-    max-width: calc(100vw - 72px);
-    max-height: 50dvh;
-    overflow: auto;
-  }
-  .breadcrumb-overflow button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
   .library-photos .image-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   main { padding: 12px 12px 40px; }
   section { padding: 12px; }
