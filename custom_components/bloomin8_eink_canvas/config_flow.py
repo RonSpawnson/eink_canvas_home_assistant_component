@@ -253,6 +253,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _wake_and_discover(self) -> ConfigFlowResult:
         assert self._ble_address is not None
+        self._reported_ssid = None
         try:
             async with asyncio.timeout(DISCOVERY_TIMEOUT):
                 result = await async_ble_wake(
@@ -262,6 +263,8 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 host = result.ip_address
         except TimeoutError:
             host = None
+        if self._reported_ssid == "":
+            return await self.async_step_wifi()
         if host:
             return await self._host_form("manual", {CONF_HOST: host}, already_woken=True)
         return await self._host_form("manual", None, already_woken=True)

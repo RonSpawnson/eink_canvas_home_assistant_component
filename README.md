@@ -12,7 +12,7 @@ To add a proxy, buy an official [Home Assistant Connect AUX-2](https://www.home-
 
 ### 1. Connect the frame to Wi-Fi
 
-If a Bluetooth proxy can connect to the frame, Home Assistant tries its saved Wi-Fi network during setup. If the frame stays unreachable, choose **Retry the connection** or **Configure Wi-Fi**. For setup by IP address alone, connect the frame to Wi-Fi with the BLOOMIN8 mobile app first.
+If a Bluetooth proxy can connect to the frame, Home Assistant tries its saved Wi-Fi network during setup. If the frame reports an empty network name in its Bluetooth connecting status, setup asks for Wi-Fi credentials immediately. If a configured frame stays unreachable, choose **Retry the connection** or **Configure Wi-Fi**. For setup by IP address alone, connect the frame to Wi-Fi with the BLOOMIN8 mobile app first.
 
 ### 2. Install the integration from the Marketplace
 

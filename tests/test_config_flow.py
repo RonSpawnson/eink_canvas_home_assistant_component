@@ -331,6 +331,29 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
         self.assertEqual(info["sip"], HOST)
         client.stop_notify.assert_awaited_once()
 
+    async def test_empty_connecting_opens_wifi_setup(self):
+        from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
+
+        client = Mock(start_notify=AsyncMock(), stop_notify=AsyncMock())
+
+        async def write(char, command, response):
+            receive = client.start_notify.await_args.args[1]
+            receive(b'{"msg":"greet","data":{"sta":0,"connecting":""}}\r\n')
+
+        client.write_gatt_char = AsyncMock(side_effect=write)
+
+        async def wake(hass, address, *, read_ip, on_connected, on_ssid):
+            on_connected(address)
+            info = await FrameBluetoothClient(client).get_info(wait_for_ip=True, on_ssid=on_ssid)
+            return SimpleNamespace(ip_address=info.get("sip"))
+
+        self.flow._ble_address = MAC
+        self.wake.side_effect = wake
+        result = await self.flow.async_step_bluetooth_confirm({})
+        self.assertEqual(result["step_id"], "wifi")
+        client.write_gatt_char.assert_awaited_once()
+        self.read.assert_not_awaited()
+
     async def test_scan_wifi_collects_unique_pages(self):
         from custom_components.bloomin8_eink_canvas.bluetooth_client import FrameBluetoothClient
 

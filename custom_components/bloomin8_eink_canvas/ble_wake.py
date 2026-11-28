@@ -56,7 +56,7 @@ async def async_ble_wake(
                 await frame.connect_wifi(*wifi)
                 ip = (await frame.get_info(wait_for_ip=True, ssid=wifi[0]))["sip"]
             else:
-                ip = (await frame.get_info(wait_for_ip=True, on_ssid=on_ssid))["sip"] if read_ip else None
+                ip = (await frame.get_info(wait_for_ip=True, on_ssid=on_ssid)).get("sip") if read_ip else None
             return BleWakeResult(True, True, ip_address=ip)
         except Exception as err:
             last_error = f"{path.scanner.name}: {type(err).__name__}: {err}"
