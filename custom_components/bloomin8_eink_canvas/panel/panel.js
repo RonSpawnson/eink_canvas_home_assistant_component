@@ -16,6 +16,39 @@ document.fonts.add(new FontFace(
   { weight: "100 900", display: "swap" },
 ));
 
+function heicStill(bytes) {
+  const view = new DataView(bytes);
+  const tag = (offset) => String.fromCharCode(...new Uint8Array(bytes, offset, 4));
+  if (bytes.byteLength < 16 || tag(4) !== "ftyp") return;
+
+  // A Live Photo export can join two complete files. Walk their top-level boxes
+  // so a matching byte sequence inside a video frame cannot select the still.
+  let start;
+  for (let offset = 0; offset + 8 <= bytes.byteLength;) {
+    let size = view.getUint32(offset);
+    let header = 8;
+    if (size === 1) {
+      if (offset + 16 > bytes.byteLength) return;
+      size = Number(view.getBigUint64(offset + 8));
+      header = 16;
+    } else if (!size) {
+      size = bytes.byteLength - offset;
+    }
+    if (size < header || size > bytes.byteLength - offset) return;
+    if (tag(offset + 4) === "ftyp") {
+      if (start !== undefined) return new Blob([new Uint8Array(bytes, start, offset - start)], { type: "image/heic" });
+      for (let brand = offset + header; brand + 4 <= offset + size; brand += 4) {
+        if (brand !== offset + header + 4 && ["heic", "heix", "hevc", "hevx"].includes(tag(brand))) {
+          start = offset;
+          break;
+        }
+      }
+    }
+    offset += size;
+  }
+  if (start !== undefined) return new Blob([new Uint8Array(bytes, start)], { type: "image/heic" });
+}
+
 class Bloomin8LibraryPanel extends LitElement {
   static properties = {
     narrow: { type: Boolean },
@@ -257,17 +290,28 @@ class Bloomin8LibraryPanel extends LitElement {
     await this.updateComplete;
     this.renderRoot.querySelector(".upload-preview")?.showModal();
     this._syncDialogHistory();
+    let errorMessage = "Could not read the selected file. Save a copy to your device and select it again.";
     try {
       // A mobile file picker can grant temporary access to a cloud photo.
       const bytes = await file.arrayBuffer();
       if (this._uploadDraft?.file !== file) return;
       if (!bytes.byteLength || bytes.byteLength !== file.size) throw new Error();
-      const copy = new File([bytes], file.name, { type: file.type });
+      const still = heicStill(bytes);
+      let copy;
+      if (still) {
+        errorMessage = "Could not convert the HEIC photo. Try a JPEG copy.";
+        const { heicTo } = await import("https://cdn.jsdelivr.net/npm/heic-to@1.6.7/dist/csp/heic-to.js");
+        const jpeg = await heicTo({ blob: still, type: "image/jpeg", quality: 0.95 });
+        if (this._uploadDraft?.file !== file) return;
+        copy = new File([jpeg], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+      } else {
+        copy = new File([bytes], file.name, { type: file.type });
+      }
       this._uploadDraft = { ...this._uploadDraft, reading: false, file: copy, url: URL.createObjectURL(copy) };
     } catch {
       if (this._uploadDraft?.file !== file) return;
       this._uploadDraft = { ...this._uploadDraft, reading: false };
-      this._error = "Could not read the selected file. Save a copy to your device and select it again.";
+      this._error = errorMessage;
     }
   }
 
@@ -733,7 +777,7 @@ class Bloomin8LibraryPanel extends LitElement {
 
   _renderAddFile(inputId) {
     return html`
-      <input id=${inputId} type="file" accept="image/*" hidden @change=${this._chooseUpload}>
+      <input id=${inputId} type="file" accept="image/*,.heic,.heif" hidden @change=${this._chooseUpload}>
       <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${() => {
         const input = this.renderRoot.getElementById(inputId);
         input.value = "";

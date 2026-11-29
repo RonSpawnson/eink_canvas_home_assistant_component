@@ -93,7 +93,7 @@ The first time you open a frame in the media browser or panel, Home Assistant sy
 
 Edit a playlist to drag its photos into order or select several to remove at once. Set **Hours per photo** to use the same duration throughout the playlist. The toolbar shows the selected frame's battery level when Home Assistant has a reading.
 
-The panel reads the selected file for both preview and upload. If a photo picker cannot provide the file, save it to your device and choose the saved copy. The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
+The panel reads the selected file for both preview and upload. For HEIC photos and Live Photos, it loads heic-to from jsDelivr and converts the still image to JPEG in your browser. If a photo picker cannot provide the file, save it to your device and choose the saved copy. The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
 
 Select a camera in the media browser to display a still image. If Home Assistant cannot get a snapshot, it tries to get a still from the camera stream.
 
