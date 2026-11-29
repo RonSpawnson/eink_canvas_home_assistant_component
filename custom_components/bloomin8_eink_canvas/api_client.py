@@ -688,7 +688,7 @@ class EinkCanvasApiClient:
             # or arrives too late. Treat as a warning and try a quick ping.
             _LOGGER.warning(
                 "Clear screen did not return a valid response (host=%s, has_mac=%s): %s. "
-                "Command may have been processed by the device.",
+                "Command may have been processed by the device",
                 self._host,
                 bool(self._mac_address),
                 err,
@@ -1067,7 +1067,7 @@ class EinkCanvasApiClient:
                     # Remember for next time to avoid repeated warnings.
                     self._upload_requires_lenient_http = True
                     _LOGGER.warning(
-                        "Upload hit invalid HTTP response (%s). Falling back to lenient upload implementation.",
+                        "Upload hit invalid HTTP response (%s). Falling back to lenient upload implementation",
                         err,
                     )
                     try:
@@ -1089,7 +1089,7 @@ class EinkCanvasApiClient:
                 if attempt < max_retries - 1:
                     wait_time = 2 ** attempt
                     _LOGGER.warning(
-                        "Upload attempt %d/%d failed: %s. Retrying in %ds...",
+                        "Upload attempt %d/%d failed: %s. Retrying in %ds",
                         attempt + 1, max_retries, err, wait_time
                     )
                     await asyncio.sleep(wait_time)

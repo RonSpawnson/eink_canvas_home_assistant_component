@@ -197,7 +197,7 @@ class EinkMaxIdleSelect(EinkBaseSelect):
         if 0 < new_max_idle <= 30:
             _LOGGER.warning(
                 "Max Idle Time set to %ss. Very low values can cause frequent deep sleep; "
-                "consider enabling BLE auto-wake for reliable automations/UI.",
+                "consider enabling BLE auto-wake for reliable automations/UI",
                 new_max_idle,
             )
 

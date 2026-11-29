@@ -7,6 +7,9 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate-hacs:
     runs-on: ubuntu-latest
@@ -23,3 +26,37 @@ jobs:
       - uses: actions/checkout@v4
       - name: Hassfest Validation
         uses: home-assistant/actions/hassfest@master
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install -r requirements-ci.txt
+      - run: python -W error::RuntimeWarning -m unittest discover -s tests -v
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Core publishes its Pylint plugin in the source tree.
+      - uses: actions/checkout@v4
+        with:
+          repository: home-assistant/core
+          ref: "2026.11.3"
+          path: .ci-core
+          sparse-checkout: packages/pylint-home-assistant
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install -r requirements-ci.txt pylint==4.1.4 ruff==0.17.6 ./.ci-core/packages/pylint-home-assistant
+      - run: ruff check custom_components tests
+      - run: pylint custom_components/bloomin8_eink_canvas
+      - run: node --check custom_components/bloomin8_eink_canvas/panel/panel.js

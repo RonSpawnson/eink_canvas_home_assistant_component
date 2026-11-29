@@ -5,16 +5,20 @@ from datetime import timedelta
 from homeassistant.components import bluetooth
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from . import EinkCanvasConfigEntry
 from .const import CONF_BLUETOOTH_PRESENCE, CONF_BLUETOOTH_REACHED, CONF_MAC_ADDRESS, DOMAIN
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant, entry: EinkCanvasConfigEntry, async_add_entities: AddEntitiesCallback,
+) -> None:
     async_add_entities([FrameConnectivity(entry)])
 
 
@@ -25,7 +29,7 @@ class FrameConnectivity(CoordinatorEntity, BinarySensorEntity):
     _attr_name = "Connectivity"
     _attr_should_poll = False
 
-    def __init__(self, entry):
+    def __init__(self, entry: EinkCanvasConfigEntry) -> None:
         super().__init__(entry.runtime_data.coordinator)
         self._entry = entry
         frame_id = entry.runtime_data.frame_id

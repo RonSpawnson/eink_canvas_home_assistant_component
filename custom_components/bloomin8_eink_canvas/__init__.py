@@ -106,11 +106,11 @@ EinkCanvasConfigEntry: TypeAlias = ConfigEntry
 
 # Supported platforms
 PLATFORMS: list[Platform] = [
-    Platform.MEDIA_PLAYER,
-    Platform.SENSOR,
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.MEDIA_PLAYER,
     Platform.SELECT,
+    Platform.SENSOR,
     Platform.UPDATE,
 ]
 
@@ -254,10 +254,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     def _register_frame(info: dict) -> None:
         # Partial snapshots must preserve details learned on a previous wake.
         metadata = {}
-        for source, field in (("version", "sw_version"), ("board_model", "hw_version"), ("sn", "serial_number")):
+        for source, registry_key in (("version", "sw_version"), ("board_model", "hw_version"), ("sn", "serial_number")):
             value = info.get(source)
             if isinstance(value, str) and value.strip():
-                metadata[field] = value.strip()
+                metadata[registry_key] = value.strip()
         device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, frame_id)},

@@ -578,7 +578,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             msg = str(err)
             if "Media directory" in msg and "does not exist" in msg:
                 _LOGGER.warning(
-                    "Media browsing unavailable: %s. Configure a media directory in Home Assistant to use Local Media.",
+                    "Media browsing unavailable: %s. Configure a media directory in Home Assistant to use Local Media",
                     msg,
                 )
             else:
