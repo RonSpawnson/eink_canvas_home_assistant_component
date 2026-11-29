@@ -389,13 +389,13 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
         case "delete_playlist":
             success = await runtime.coordinator.async_delete_playlist(update["name"])
         case "show_playlist":
-            success = await api.show_playlist(update["name"])
+            success = await runtime.coordinator.async_start_playlist(update["name"])
         case "play_from_photo":
             await runtime.coordinator.async_play_from_photo(update["name"], update["index"], update["path"])
             connection.send_result(msg["id"])
             return
         case "next":
-            success = await api.show_next()
+            success = await runtime.coordinator.async_next_photo()
         case _:
             raise HomeAssistantError("Unknown frame operation.")
     if not success:
@@ -404,7 +404,7 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
         if operation == "rename_gallery":
             raise HomeAssistantError("This gallery is no longer in the library.")
         raise HomeAssistantError(f"The frame could not {operation.replace('_', ' ')}.")
-    if operation in ("show_image", "show_playlist", "next"):
+    if operation == "show_image":
         await runtime.coordinator.async_request_refresh()
     connection.send_result(msg["id"])
 

@@ -105,7 +105,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
         features = MediaPlayerEntityFeature.PLAY_MEDIA | MediaPlayerEntityFeature.BROWSE_MEDIA
-        if self.coordinator.data and self.coordinator.data.get("play_type") in (1, 2):
+        if self.coordinator.data and self.coordinator.data.get("play_type") in (1, 2, "1", "2"):
             features |= MediaPlayerEntityFeature.NEXT_TRACK
         return features
 
@@ -177,7 +177,10 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def extra_state_attributes(self) -> dict[str, int]:
         mode = (self.coordinator.data or {}).get("play_type")
-        return {"play_type": int(mode)} if str(mode) in ("0", "1", "2") else {}
+        attrs = {"play_type": int(mode)} if str(mode) in ("0", "1", "2") else {}
+        if (self.coordinator.data or {}).get("playback_estimated"):
+            attrs["playback_estimated"] = True
+        return attrs
 
     @property
     def media_playlist(self) -> str | None:
@@ -228,9 +231,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     async def async_media_next_track(self) -> None:
         """Play next track (show next image)."""
         runtime = self._config_entry.runtime_data
-        if not await runtime.api_client.show_next():
+        if not await runtime.coordinator.async_next_photo():
             raise HomeAssistantError("Could not advance to the next image")
-        await runtime.coordinator.async_request_refresh()
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs) -> None:
         """Display an image or start a playlist."""
@@ -239,9 +241,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
         if media_type == MediaType.PLAYLIST:
             name = media_id.removeprefix("playlist:")
-            if not name or not await api_client.show_playlist(name):
+            if not name or not await runtime_data.coordinator.async_start_playlist(name):
                 raise HomeAssistantError("Could not start the playlist")
-            await runtime_data.coordinator.async_request_refresh()
             return
 
         if not (

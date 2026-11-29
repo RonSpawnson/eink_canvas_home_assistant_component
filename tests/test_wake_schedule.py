@@ -55,6 +55,88 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
                 coord._api.get_device_info.assert_awaited_once_with(wake=False)
                 publish.assert_called_once_with(info)
 
+    async def test_known_playlist_commands_and_elapsed_time_use_only_cached_items(self):
+        coord = self._coordinator()
+        coord._playlist_details["All"] = {"list": [
+            {"name": "a", "duration": 10}, {"name": "b", "duration": 20}, {"name": "a", "duration": 30},
+        ]}
+        with patch.object(module.time, "time", return_value=1000) as clock, patch.object(module, "async_track_point_in_utc_time"):
+            await coord.async_start_playlist("All")
+            self.assertEqual(coord.data["image"], "a")
+            await coord.async_next_photo()
+            self.assertEqual(coord.data["image"], "b")
+            contact = coord.last_successful_update
+            clock.return_value = 1020
+            coord._advance_playlist_clock(datetime.fromtimestamp(1020, UTC))
+            self.assertEqual(coord.data["image"], "a")
+            self.assertTrue(coord.data["playback_estimated"])
+            self.assertEqual(coord.last_successful_update, contact)
+            self.assertEqual(coord._playlist_deadline, 1050)
+            restored = self._coordinator()
+            restored._store.async_load.return_value = coord._cache_contents()
+            clock.return_value = 1000 + 24 * 60 * 60 + 55
+            await restored.async_load_cached_data()
+            self.assertEqual((restored.data["image"], restored._playlist_index), ("a", 0))
+            self.assertEqual(restored._playlist_deadline, 1000 + 24 * 60 * 60 + 60)
+            restored._api.get_device_info.assert_not_called()
+        self.assertEqual(coord._api.method_calls, [call.show_playlist("All"), call.show_next()])
+
+    async def test_legacy_cache_starts_full_interval_then_reconciles_frame_report(self):
+        coord = self._coordinator()
+        items = [{"name": "a", "duration": 20}, {"name": "b", "duration": 30}]
+        coord._store.async_load.return_value = {
+            "play_type": 2, "playlist": "All", "image": "b", "next_time": 0,
+            "_playlist_cache": {"details": {"All": {"list": items}}, "updated_at": 900},
+        }
+        with patch.object(module.time, "time", return_value=1000) as clock, patch.object(module, "async_track_point_in_utc_time"):
+            await coord.async_load_cached_data()
+            self.assertEqual(coord._playlist_deadline, 1030)
+            clock.return_value = 1005
+            coord._api.get_device_info.return_value = {"play_type": 2, "playlist": "All", "image": "b"}
+            await coord.async_refresh_frame()
+            self.assertEqual(coord._playlist_deadline, 1030)
+            clock.return_value = 1030
+            coord._advance_playlist_clock(datetime.fromtimestamp(1030, UTC))
+            self.assertEqual(coord.data["image"], "a")
+            coord._api.get_device_info.return_value = {"play_type": 2, "playlist": "All", "image": "b", "next_time": 1040}
+            await coord.async_refresh_frame()
+            self.assertEqual(coord.data["image"], "b")
+            self.assertNotIn("playback_estimated", coord.data)
+            self.assertEqual(coord._playlist_deadline, 1040)
+            coord._api.get_device_info.return_value = {"play_type": 0, "image": "c"}
+            await coord.async_refresh_frame()
+            self.assertEqual(coord._playlist_deadline, 0)
+            self.assertIsNone(coord._cancel_advance)
+
+    async def test_daily_playlist_uses_frame_offset_and_wraps_at_midnight(self):
+        coord = self._coordinator()
+        items = [{"name": "morning", "time": "09:00:00"}, {"name": "night", "time": "23:00:00"}]
+        coord._playlist_details["Day"] = {"type": "time", "time_offset": 3600, "list": items}
+        coord._api.get_device_info.return_value = {"play_type": 2, "playlist": "Day", "image": "night"}
+        with patch.object(module.time, "time", return_value=6 * 3600) as clock, patch.object(module, "async_track_point_in_utc_time"):
+            await coord.async_refresh_frame()
+            self.assertEqual(coord._playlist_deadline, 8 * 3600)
+            clock.return_value = 8 * 3600
+            coord._advance_playlist_clock(datetime.fromtimestamp(8 * 3600, UTC))
+            self.assertEqual(coord.data["image"], "morning")
+            self.assertEqual(coord._playlist_deadline, 22 * 3600)
+            clock.return_value = 22 * 3600
+            coord._advance_playlist_clock(datetime.fromtimestamp(22 * 3600, UTC))
+            self.assertEqual(coord.data["image"], "night")
+            self.assertEqual(coord._playlist_deadline, 32 * 3600)
+            await coord.async_shutdown()
+            self.assertIsNone(coord._cancel_advance)
+            self.assertEqual(coord._cache_contents()["_playlist_deadline"], 32 * 3600)
+
+    async def test_next_with_unknown_position_only_reads_device_info(self):
+        coord = self._coordinator()
+        coord.data = {"play_type": 2, "playlist": "All", "image": "a"}
+        info = {**coord.data, "image": "b"}
+        coord._api.get_device_info.return_value = info
+        await coord.async_next_photo()
+        self.assertEqual(coord.data, info)
+        self.assertEqual(coord._api.method_calls, [call.show_next(), call.get_device_info(wake=False)])
+
     async def test_schedule_only_uses_enabled_pull_time(self):
         api = object.__new__(EinkCanvasApiClient)
         api._host = "frame.local"

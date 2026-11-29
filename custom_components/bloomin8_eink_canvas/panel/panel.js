@@ -78,6 +78,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _playlistRemoval: { state: true },
     _canAdvance: { state: true },
     _currentPhoto: { state: true },
+    _estimatedPhoto: { state: true },
     _activePlaylist: { state: true },
     _singlePhoto: { state: true },
     _lastFrame: { state: true },
@@ -208,6 +209,7 @@ class Bloomin8LibraryPanel extends LitElement {
     const player = this._hass.states?.[entityId];
     this._canAdvance = Boolean(player?.attributes.supported_features & NEXT_TRACK);
     this._currentPhoto = player?.attributes.media_content_id;
+    this._estimatedPhoto = player?.attributes.playback_estimated;
     this._activePlaylist = player?.attributes.media_playlist;
     this._singlePhoto = Boolean(this._currentPhoto && player?.attributes.play_type === 0);
   }
@@ -1370,7 +1372,7 @@ class Bloomin8LibraryPanel extends LitElement {
           const selected = mode === "delete" && this._selectedImages.has(image.path);
           return html`
             <article class=${selected ? "image selected" : "image"}>
-              ${image.path && image.path === this._currentPhoto ? html`<span class="playback-badge" title="Last reported by the frame">Now showing</span>` : nothing}
+              ${image.path && image.path === this._currentPhoto ? html`<span class="playback-badge" title="Current playlist photo">${this._estimatedPhoto ? "Expected on frame" : "Now showing"}</span>` : nothing}
               ${mode === "delete" || picked ? html`
                 <label class="thumbnail selectable ${picked ? "photo-choice" : ""}">
                   ${this._thumbnail(image)}

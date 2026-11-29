@@ -120,6 +120,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             hass = Mock()
             api = AsyncMock()
             coordinator = Mock(
+                async_next_photo=AsyncMock(return_value=True),
                 async_request_refresh=AsyncMock(),
                 async_refresh_frame=AsyncMock(return_value={"name": host}),
             )
@@ -146,7 +147,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             self.assertTrue(player.has_entity_name)
             self.assertIsNone(player.name)
             await player.async_media_next_track()
-            api.show_next.assert_awaited_once_with()
+            coordinator.async_next_photo.assert_awaited_once_with()
             hass.services.async_call.assert_not_called()
 
     async def test_bluetooth_wake_button_restores_previous_entity_and_waits(self):
@@ -352,14 +353,14 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         coordinator.async_get_playlist.assert_not_awaited()
 
         await player.async_play_media(item.media_content_type, item.media_content_id)
-        api.show_playlist.assert_awaited_once_with(name)
-        coordinator.async_request_refresh.assert_awaited_once()
+        coordinator.async_start_playlist.assert_awaited_once_with(name)
+        coordinator.async_request_refresh.assert_not_called()
 
         for index, child in enumerate(playlist.children, start=1):
             await player.async_play_media(child.media_content_type, child.media_content_id)
             coordinator.async_play_from_photo.assert_awaited_with(name, index, paths[index - 1])
         api.show_image.assert_not_awaited()
-        coordinator.async_request_refresh.assert_awaited_once()
+        coordinator.async_request_refresh.assert_not_called()
         api.get_image_bytes.assert_not_awaited()
 
     async def test_first_media_browse_builds_one_shared_cache(self):
