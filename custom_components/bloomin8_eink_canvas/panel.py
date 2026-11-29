@@ -407,6 +407,8 @@ class PanelImageUploadView(HomeAssistantView):
             except (TypeError, ValueError) as err:
                 raise web.HTTPBadRequest(text="Choose a valid crop.") from err
         raw = await hass.async_add_executor_job(image.file.read)
+        if not raw:
+            raise web.HTTPBadRequest(text="The selected file was empty. Save a copy to your device and select it again.")
         width, height = _frame_resolution(runtime)
         try:
             jpeg = await _to_jpeg_bytes(
@@ -423,7 +425,9 @@ class PanelImageUploadView(HomeAssistantView):
         except HomeAssistantError as err:
             raise web.HTTPBadRequest(text=str(err)) from err
         except (OSError, ValueError) as err:
-            raise web.HTTPBadRequest(text="Could not read this image file.") from err
+            raise web.HTTPBadRequest(
+                text=f"Home Assistant could not process this image ({len(raw):,} bytes). Try a copy saved as JPEG or PNG."
+            ) from err
         library = _library(runtime)
         try:
             path = await library.async_upload_image(jpeg, _sanitize_filename(image.filename), gallery)

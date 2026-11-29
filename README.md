@@ -85,7 +85,7 @@ The official BLOOMIN8 mobile app manages its galleries and playlists in the clou
 
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
 
-Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. On desktop, all playlists sit beside the photo grid. On mobile, playlists sit in one scrollable row above the photos, and **View all** opens the full-screen Playlists page. Each playlist row shows up to seven cached photos. Select a playlist to manage playback and reorder images. Use **All galleries** to filter the photos or select **Manage galleries…** to rename or delete a gallery. A rename changes the display name in Home Assistant and keeps the frame's file paths. Use **Add file** to upload photos or the **Create gallery** action to create a gallery.
+Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. On desktop, all playlists sit beside the photo grid. On mobile, playlists sit in one scrollable row above the photos, and **View all** opens the full-screen Playlists page. Each playlist row shows up to seven cached photos. On mobile, open a photo and swipe right for the next photo or left for the previous one in the current gallery filter or playlist. Select a playlist to manage playback and reorder images. Use **All galleries** to filter the photos or select **Manage galleries…** to rename or delete a gallery. A rename changes the display name in Home Assistant and keeps the frame's file paths. Use **Add file** to upload photos or the **Create gallery** action to create a gallery.
 
 The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit, SortableJS, and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
 
@@ -93,7 +93,7 @@ The first time you open a frame in the media browser or panel, Home Assistant sy
 
 Edit a playlist to drag its photos into order or select several to remove at once. Set **Hours per photo** to use the same duration throughout the playlist. The toolbar shows the selected frame's battery level when Home Assistant has a reading.
 
-The panel previews the selected file in your browser before uploading it. The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
+The panel reads the selected file for both preview and upload. If a photo picker cannot provide the file, save it to your device and choose the saved copy. The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
 
 Select a camera in the media browser to display a still image. If Home Assistant cannot get a snapshot, it tries to get a still from the camera stream.
 

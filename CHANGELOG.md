@@ -29,6 +29,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
+- Report unreadable selections in Add photo and clear upload errors when the dialog closes.
 - Retry the local photo preview if the browser cannot open its temporary file URL.
 - The Library shows a spinner on the active button while an upload or another form action runs.
 - Playing a photo from Home Assistant Media uploads the prepared JPEG and requests display in the same operation.
@@ -36,6 +37,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Pick an image from Home Assistant media or attach a file in the Upload image action.
 
 ### Media browser
+- Swipe through gallery and playlist photo previews on mobile. Swipe right for the next photo and left for the previous one.
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
 - Browse and play local playlists and their images. Home Assistant caches playlist information so you can browse it while the frame sleeps.
 - Manage frame galleries, upload images, and edit and reorder playlists from the BLOOMIN8 sidebar panel.

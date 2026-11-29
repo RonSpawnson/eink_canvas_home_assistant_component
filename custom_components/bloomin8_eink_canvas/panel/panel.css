@@ -451,6 +451,14 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
     border: 0;
     border-radius: 0;
   }
+  .photo-preview { touch-action: pan-y pinch-zoom; }
+  .photo-preview img {
+    display: block;
+    width: calc(100% + 24px);
+    max-height: none;
+    margin-inline: -12px;
+    border-radius: 0;
+  }
   .library-photos .image-grid, .playlist-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   main { padding: 12px 12px 40px; }
   section { padding: 12px; }

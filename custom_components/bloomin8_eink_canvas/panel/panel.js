@@ -247,16 +247,28 @@ class Bloomin8LibraryPanel extends LitElement {
   async _chooseUpload(event) {
     const input = event.currentTarget;
     const file = input.files[0];
-    if (!file?.size) return;
+    if (!file) return;
     this._error = "";
     const gallery = this._gallery ?? (this._galleries.find(({ name }) => name === "default") ?? this._galleries[0])?.name ?? "default";
     this._uploadDraft = {
-      file, gallery, url: URL.createObjectURL(file), framing: "cover",
+      file, gallery, reading: true, framing: "cover",
       crop: { x: 0.5, y: 0.5, zoom: 1 },
     };
     await this.updateComplete;
     this.renderRoot.querySelector(".upload-preview")?.showModal();
     this._syncDialogHistory();
+    try {
+      // A mobile file picker can grant temporary access to a cloud photo.
+      const bytes = await file.arrayBuffer();
+      if (this._uploadDraft?.file !== file) return;
+      if (!bytes.byteLength || bytes.byteLength !== file.size) throw new Error();
+      const copy = new File([bytes], file.name, { type: file.type });
+      this._uploadDraft = { ...this._uploadDraft, reading: false, file: copy, url: URL.createObjectURL(copy) };
+    } catch {
+      if (this._uploadDraft?.file !== file) return;
+      this._uploadDraft = { ...this._uploadDraft, reading: false };
+      this._error = "Could not read the selected file. Save a copy to your device and select it again.";
+    }
   }
 
   _retryUploadPreview({ file, url }) {
@@ -277,7 +289,8 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _closeUpload() {
-    if (this._uploadDraft?.url.startsWith("blob:")) URL.revokeObjectURL(this._uploadDraft.url);
+    if (this._uploadDraft) this._error = "";
+    if (this._uploadDraft?.url?.startsWith("blob:")) URL.revokeObjectURL(this._uploadDraft.url);
     this._uploadDraft = undefined;
     this._cropPointers.clear();
   }
@@ -344,7 +357,7 @@ class Bloomin8LibraryPanel extends LitElement {
       const image = await response.json();
       this._libraryImages = [...this._libraryImages.filter(({ path }) => path !== image.path), image];
       this._notice = "Image uploaded.";
-      await this._previewPhoto(image);
+      await this._previewPhoto(image, this._filteredPhotos());
       dialog.close();
     }, event.currentTarget);
   }
@@ -551,13 +564,38 @@ class Bloomin8LibraryPanel extends LitElement {
     }, event.currentTarget);
   }
 
-  async _previewPhoto(image) {
+  async _previewPhoto(image, photos) {
+    this._previewPhotos = photos.filter((photo) => photo.path);
+    await this._showPreviewAt(this._previewPhotos.indexOf(image));
+  }
+
+  async _showPreviewAt(index) {
+    const image = this._previewPhotos?.[index];
+    if (!image) return;
+    this._previewIndex = index;
     this._error = "";
     this._previewImage = image;
     await this.updateComplete;
     this.renderRoot.querySelector(".photo-preview")?.showModal();
     this._syncDialogHistory();
     if (!image.thumbnail && this._previewImage === image) this._retryPreview(false);
+  }
+
+  _startPreviewSwipe(event) {
+    this._previewTouch = !this._photoBusy && event.touches.length === 1 && !event.target.closest("button")
+      ? event.touches[0] : undefined;
+  }
+
+  _endPreviewSwipe(event) {
+    const start = this._previewTouch;
+    this._previewTouch = undefined;
+    const end = event.changedTouches[0];
+    if (!start || this._photoBusy || end.identifier !== start.identifier) return;
+    const dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    this._photoBackdropStart = false;
+    this._showPreviewAt(this._previewIndex + Math.sign(dx));
   }
 
   async _sendPhoto(event) {
@@ -866,10 +904,14 @@ class Bloomin8LibraryPanel extends LitElement {
     return this._playlist ? this._renderPlaylist() : this._renderPlaylists();
   }
 
-  _renderLibrary() {
-    const photos = this._gallery
+  _filteredPhotos() {
+    return this._gallery
       ? this._libraryImages.filter(({ path }) => path.startsWith(`/gallerys/${this._gallery}/`))
       : this._libraryImages;
+  }
+
+  _renderLibrary() {
+    const photos = this._filteredPhotos();
     return html`
       <div class="library-layout">
         <div class="library-playlists">
@@ -953,7 +995,15 @@ class Bloomin8LibraryPanel extends LitElement {
     const preview = this._previewImage;
     return html`
       <dialog class="photo-dialog photo-preview" aria-label="Photo preview"
-        @close=${() => { this._photoBackdropStart = false; this._previewImage = undefined; }}
+        @touchstart=${this._startPreviewSwipe} @touchend=${this._endPreviewSwipe}
+        @touchcancel=${() => { this._previewTouch = undefined; }}
+        @close=${() => {
+          this._photoBackdropStart = false;
+          this._previewTouch = undefined;
+          this._previewPhotos = undefined;
+          this._previewImage = undefined;
+          this._error = "";
+        }}
         @cancel=${(event) => { if (this._photoBusy) event.preventDefault(); }}
         @pointerdown=${(event) => {
           this._photoBackdropStart = event.button === 0 && event.isPrimary
@@ -1035,7 +1085,7 @@ class Bloomin8LibraryPanel extends LitElement {
             <option value="original">Keep framing of already-edited photo</option>
           </select>
         </label>
-        <div class=${draft.framing === "original" ? "upload-original" : crop ? "upload-canvas upload-crop" : "upload-canvas"}
+        ${draft.url ? html`<div class=${draft.framing === "original" ? "upload-original" : crop ? "upload-canvas upload-crop" : "upload-canvas"}
           ?hidden=${draft.previewFailed}
           style=${`--canvas-ratio:${ratio};--image-fit:${fit};--canvas-color:${screen.contain_color}`}
           @pointerdown=${crop ? this._startCrop : nothing}
@@ -1048,7 +1098,7 @@ class Bloomin8LibraryPanel extends LitElement {
               this._uploadDraft = { ...this._uploadDraft, aspect: naturalWidth / naturalHeight };
             }}
             @error=${() => this._retryUploadPreview(draft)}>
-        </div>
+        </div>` : draft.reading ? html`<p role="status">Reading photo…</p>` : nothing}
         ${crop ? html`
           <label class="crop-zoom">Zoom
             <input type="range" min="1" max=${MAX_CROP_ZOOM} step="any" .value=${String(crop.zoom)}
@@ -1058,7 +1108,7 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
           <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
-          <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${this._upload}>Upload photo</button>
+          <button type="button" class="button button-primary" ?disabled=${this._busy || !draft.url} @click=${this._upload}>Upload photo</button>
         </div>
       </dialog>`;
   }
@@ -1111,9 +1161,9 @@ class Bloomin8LibraryPanel extends LitElement {
                     @change=${(e) => picked
                       ? this._pickPhoto(image, e.target.checked)
                       : this._selectImage(image.path, e.target.checked)}>
-                </label>` : mode === "gallery" ? html`
+                </label>` : image.path ? html`
                 <button type="button" class="button button-media thumbnail photo-preview-trigger" aria-label=${`Preview photo ${index + 1}`}
-                  ?disabled=${this._busy} @click=${() => this._previewPhoto(image)}>${this._thumbnail(image)}</button>
+                  ?disabled=${this._busy} @click=${() => this._previewPhoto(image, images)}>${this._thumbnail(image)}</button>
               ` : html`<div class="thumbnail">${this._thumbnail(image)}</div>`}
             </article>`;
         })}

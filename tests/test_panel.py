@@ -182,6 +182,20 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                     self.assertEqual(jpeg.size, size)
                     self.assertEqual(jpeg.getpixel((0, 0)), (edge, edge, edge))
 
+    async def test_upload_reports_empty_and_invalid_files_before_contacting_frame(self):
+        self.hass.config_entries.async_get_entry.return_value = Mock(options={})
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
+        for raw, message in ((b"", "file was empty"), (b"invalid", "7 bytes")):
+            with self.subTest(raw=raw):
+                file = FileField("image", "picked.jpg", BytesIO(raw), "image/jpeg", {})
+                request = Mock(app={panel.KEY_HASS: self.hass}, post=AsyncMock(return_value={
+                    "gallery": "default", "image": file,
+                }))
+                with self.assertRaises(panel.web.HTTPBadRequest) as raised:
+                    await unwrap(panel.PanelImageUploadView.post)(panel.PanelImageUploadView(), request, "one")
+                self.assertIn(message, raised.exception.text)
+        self.library.async_upload_image.assert_not_called()
+
     async def test_upload_uses_selected_crop_and_returns_preview(self):
         self.hass.config_entries.async_get_entry.return_value = Mock(options={})
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
