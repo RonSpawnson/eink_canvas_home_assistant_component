@@ -48,7 +48,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Add photos from the Library toolbar. Open Library actions to refresh the library.
 - The panel retries missing photo previews. Use your browser or phone Back action to leave a dialog.
 - Tap gallery photos to preview them before sending them to the canvas. Select photos in the playlist picker, then select Add. Edit photo durations in hours.
-- Preview uploads and choose how the photo fits the canvas. Keep the original framing for already-edited photos.
+- New photo uploads default to Crop to fill canvas in the Library. Keep the original framing for already-edited photos.
 - Drag and zoom to crop photos before uploading. Uploads open the photo preview with a temporary confirmation. The preview shows a spinner while sending and asks before deleting a photo.
 - The panel uses the shadcn/ui Neutral theme and Geist typography in light and dark mode. The Library has compact toolbar controls and rounded photo tiles.
 - Reorder playlist photos in a square grid and set one duration in hours. Select multiple photos to remove from a playlist.

@@ -93,7 +93,7 @@ The first time you open a frame in the media browser or panel, Home Assistant sy
 
 Edit a playlist to drag its photos into order or select several to remove at once. Set **Hours per photo** to use the same duration throughout the playlist. The toolbar shows the selected frame's battery level when Home Assistant has a reading.
 
-In the panel, select **Crop to fill canvas** to drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
+The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
 
 Select a camera in the media browser to display a still image. If Home Assistant cannot get a snapshot, it tries to get a still from the camera stream.
 

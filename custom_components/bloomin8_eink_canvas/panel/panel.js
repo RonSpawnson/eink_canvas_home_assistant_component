@@ -252,7 +252,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._error = "";
     const gallery = this._gallery ?? (this._galleries.find(({ name }) => name === "default") ?? this._galleries[0])?.name ?? "default";
     this._uploadDraft = {
-      file, gallery, url: URL.createObjectURL(file), framing: "default",
+      file, gallery, url: URL.createObjectURL(file), framing: "cover",
       crop: { x: 0.5, y: 0.5, zoom: 1 },
     };
     await this.updateComplete;
@@ -1010,8 +1010,8 @@ class Bloomin8LibraryPanel extends LitElement {
           Framing
           <select .value=${draft.framing} ?disabled=${this._busy}
             @change=${(event) => { this._uploadDraft = { ...draft, framing: event.target.value }; }}>
-            <option value="default">Use canvas settings</option>
             <option value="cover">Crop to fill canvas</option>
+            <option value="default">Use canvas settings</option>
             <option value="original">Keep framing of already-edited photo</option>
           </select>
         </label>
