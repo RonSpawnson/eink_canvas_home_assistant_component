@@ -1,0 +1,21 @@
+# BLOOMIN8 firmware requests
+
+### Start a playlist at a specific photo
+
+On the 28.5-inch frame running 0.3.1, `POST /show` with `play_type=2`, `playlist`, and `image` always starts at the first photo. Please honor the requested image. The current workaround is to call `/showNext` repeatedly, which can render intermediate photos.
+
+### Start a playlist at a scheduled time
+
+Let the local API schedule a playlist to start at a specified time so the frame can wake and start it on its own.
+
+### Report the time of the next photo change
+
+On firmware 0.3.1, `GET /deviceInfo` returns `next_time=0` during playlist playback. Return the Unix timestamp of the next photo change and update it when the timer restarts. Reserve `0` for when no change is scheduled.
+
+### Set quiet hours for local playlists
+
+Let users set a daily blackout period in local time. Skip playlist wakes during that period to save battery and resume playback afterward.
+
+### Make Wi-Fi optional on playlist wakes
+
+Add an option to advance a local playlist with Wi-Fi off. The photos are already on the frame, so it could save battery on each scheduled change.

@@ -14,6 +14,8 @@ This integration uses Bluetooth to discover, set up and wake up your frame. To c
 
 The goal for this fork is to be temporary. Work is in progress to upstream enhancements from this integration.
 
+See the [firmware requests](docs/firmware-requests.md) for proposed changes to the frame itself.
+
 ### Pull requests from this fork
 
 | Area | Change proposed for the official integration |
