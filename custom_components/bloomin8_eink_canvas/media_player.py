@@ -8,6 +8,7 @@ from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from homeassistant.components.media_player import (
     MediaPlayerEntity,
@@ -49,6 +50,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_PLAYLIST_ITEM_PREFIX = "playlist-item:"
 _CAMERA_MEDIA_PREFIX = "media-source://camera/"
 
 
@@ -248,6 +250,17 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             or media_id.startswith(_CAMERA_MEDIA_PREFIX)
         ):
             raise HomeAssistantError(f"Only images and playlists are supported, got: {media_type}")
+
+        if media_id.startswith(_PLAYLIST_ITEM_PREFIX):
+            try:
+                name, position, path = media_id.removeprefix(_PLAYLIST_ITEM_PREFIX).split(":", 2)
+                index = int(position)
+            except ValueError as err:
+                raise HomeAssistantError("Invalid playlist photo.") from err
+            if not name or index < 0 or not path.startswith("/gallerys/"):
+                raise HomeAssistantError("Invalid playlist photo.")
+            await runtime_data.coordinator.async_play_from_photo(unquote(name), index, path)
+            return
 
         try:
             # Add log
@@ -658,13 +671,14 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         if playlist is None:
             raise HomeAssistantError("Playlist is unavailable in the frame library cache")
         children = []
-        for image in playlist["list"]:
+        for index, image in enumerate(playlist["list"]):
             path = image.get("name") if isinstance(image, dict) else None
             if isinstance(path, str) and path.startswith("/gallerys/"):
-                children.append(self._browse_frame_image(path, path.rsplit("/", 1)[-1]))
+                media_id = f"{_PLAYLIST_ITEM_PREFIX}{quote(name, safe='')}:{index}:{path}"
+                children.append(self._browse_frame_image(path, path.rsplit("/", 1)[-1], media_id=media_id))
         return _playlist_media(name, children)
 
-    def _browse_frame_image(self, path: str, title: str) -> BrowseMedia:
+    def _browse_frame_image(self, path: str, title: str, *, media_id: str | None = None) -> BrowseMedia:
         # Proxy thumbnails so remote clients can browse through Home Assistant.
         library = self._config_entry.runtime_data.library
         preview = library.image(path).get("preview") if library is not None else None
@@ -676,7 +690,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             title=title,
             media_class=MediaClass.IMAGE,
             media_content_type="image/jpeg",
-            media_content_id=path,
+            media_content_id=media_id or path,
             can_play=True,
             can_expand=False,
             thumbnail=thumbnail,
