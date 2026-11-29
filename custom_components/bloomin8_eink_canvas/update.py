@@ -1,4 +1,4 @@
-"""Firmware updates for the 28.5-inch BLOOMIN8 frame."""
+"""Firmware release checks for BLOOMIN8 frames."""
 from __future__ import annotations
 
 import asyncio
@@ -19,8 +19,23 @@ from .const import DOMAIN
 
 SCAN_INTERVAL = timedelta(days=1)
 _BUCKET = "https://firebasestorage.googleapis.com/v0/b/bloomin8-release.appspot.com/o"
-_PREFIX = "eink_frame_ota/285/"
-_RELEASE = re.compile(r"bloomin8_(?:285|28\.5)_ota_(\d+\.\d+\.\d+)\.tar")
+# The two 13.3-inch generations have the same resolution and separate releases.
+_SCREEN_TRACK = {
+    "EL073TF1": "073",
+    "EL100UF1": "100",
+    "EL133UF1": "133",
+    "HT133A01": "133C5",
+    "EL133UF3": "133C5",
+    "EL285TW2": "285",
+}
+_VERSION = r"(\d+\.\d+\.\d+)"
+_RELEASE = {
+    "073": re.compile(_VERSION + r"_b\d+\.bin"),
+    "100": re.compile(r"bloomin8_10_ota_" + _VERSION + r"\.zip"),
+    "133": re.compile(r"(?:bloomin8_133_v)?" + _VERSION + r"_b\d+\.bin"),
+    "133C5": re.compile(r"bloomin8_133_ota_" + _VERSION + r"\.zip"),
+    "285": re.compile(r"(?:bloomin8_(?:285|28\.5)_ota_|ota)" + _VERSION + r"\.tar"),
+}
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -35,9 +50,9 @@ async def async_setup_entry(
     def add_when_identified() -> None:
         nonlocal added
         info = runtime.coordinator.data or {}
-        if not added and info.get("board_model") == "AB0128.5" and info.get("screen_model") == "EL285TW2":
+        if not added and (track := _SCREEN_TRACK.get(info.get("screen_model"))):
             added = True
-            async_add_entities([FrameFirmware(entry)], update_before_add=True)
+            async_add_entities([FrameFirmware(entry, track)], update_before_add=True)
 
     entry.async_on_unload(runtime.coordinator.async_add_listener(add_when_identified))
     add_when_identified()
@@ -49,7 +64,8 @@ class FrameFirmware(UpdateEntity):
     _attr_has_entity_name = True
     _attr_name = "Firmware"
 
-    def __init__(self, entry: EinkCanvasConfigEntry) -> None:
+    def __init__(self, entry: EinkCanvasConfigEntry, track: str) -> None:
+        self._track = track
         self._runtime = entry.runtime_data
         frame_id = self._runtime.frame_id
         self._attr_unique_id = f"eink_display_{frame_id}_firmware_update"
@@ -65,7 +81,8 @@ class FrameFirmware(UpdateEntity):
 
     async def async_update(self) -> None:
         session = async_get_clientsession(self.hass)
-        params = {"prefix": _PREFIX}
+        prefix = f"eink_frame_ota/{self._track}/"
+        params = {"prefix": prefix}
         releases = []
         try:
             async with asyncio.timeout(20):
@@ -75,7 +92,7 @@ class FrameFirmware(UpdateEntity):
                         page = await response.json()
                     for obj in page.get("items", []):
                         name = obj["name"]
-                        if name.startswith(_PREFIX) and (match := _RELEASE.fullmatch(name[len(_PREFIX):])):
+                        if name.startswith(prefix) and (match := _RELEASE[self._track].fullmatch(name[len(prefix):])):
                             releases.append(match[1])
                     if "nextPageToken" not in page:
                         break
