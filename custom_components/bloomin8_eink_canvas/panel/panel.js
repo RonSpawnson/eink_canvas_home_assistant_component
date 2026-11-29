@@ -618,7 +618,8 @@ class Bloomin8LibraryPanel extends LitElement {
     }, event.currentTarget);
   }
 
-  async _previewPhoto(image, photos) {
+  async _previewPhoto(image, photos, playlist) {
+    this._previewPlaylist = playlist;
     this._previewPhotos = photos.filter((photo) => photo.path);
     await this._showPreviewAt(this._previewPhotos.indexOf(image));
   }
@@ -652,13 +653,19 @@ class Bloomin8LibraryPanel extends LitElement {
     this._showPreviewAt(this._previewIndex + Math.sign(dx));
   }
 
-  async _sendPhoto(event) {
+  async _sendPhoto(event, playlist) {
     if (this._busy) return;
     const dialog = event.currentTarget.closest("dialog");
     const { path } = this._previewImage;
     this._sendingPhoto = true;
     try {
-      await this._play(event.currentTarget, "show_image", { path }, "Image sent to the frame.", () => dialog.close());
+      if (playlist) {
+        const index = playlist.list.indexOf(this._previewPhotos[this._previewIndex]);
+        await this._play(event.currentTarget, "play_from_photo", { name: playlist.name, index, path },
+          "Playlist started from this photo.", () => dialog.close());
+      } else {
+        await this._play(event.currentTarget, "show_image", { path }, "Image sent to the frame.", () => dialog.close());
+      }
     } finally {
       this._sendingPhoto = false;
     }
@@ -1063,6 +1070,7 @@ class Bloomin8LibraryPanel extends LitElement {
         @close=${() => {
           this._photoBackdropStart = false;
           this._previewTouch = undefined;
+          this._previewPlaylist = undefined;
           this._previewPhotos = undefined;
           this._previewImage = undefined;
           this._error = "";
@@ -1098,10 +1106,13 @@ class Bloomin8LibraryPanel extends LitElement {
           </div>` : html`<div class="actions">
           <button type="button" class="button button-destructive" ?disabled=${this._busy}
             @click=${this._deletePreviewPhoto}>Delete photo</button>
-          <button type="button" class="button button-primary"
+          <button type="button" class=${this._previewPlaylist ? "button" : "button button-primary"}
             ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>
             Send to canvas
           </button>
+          ${this._previewPlaylist ? html`
+            <button type="button" class="button button-primary" ?disabled=${this._busy || preview.loading}
+              @click=${(event) => this._sendPhoto(event, this._previewPlaylist)}>Play from this photo</button>` : nothing}
         </div>`}
         ${this._renderNotice()}
       </dialog>`;
@@ -1229,7 +1240,7 @@ class Bloomin8LibraryPanel extends LitElement {
                       : this._selectImage(image.path, e.target.checked)}>
                 </label>` : image.path ? html`
                 <button type="button" class="button button-media thumbnail photo-preview-trigger" aria-label=${`Preview photo ${index + 1}`}
-                  ?disabled=${this._busy} @click=${() => this._previewPhoto(image, images)}>${this._thumbnail(image)}</button>
+                  ?disabled=${this._busy} @click=${() => this._previewPhoto(image, images, mode === "playlist" ? this._playlist : undefined)}>${this._thumbnail(image)}</button>
               ` : html`<div class="thumbnail">${this._thumbnail(image)}</div>`}
             </article>`;
         })}

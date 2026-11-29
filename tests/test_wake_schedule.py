@@ -15,6 +15,36 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         coord._api.get_next_pull_wake.return_value = None
         return coord
 
+    async def test_play_from_photo_checks_position_and_publishes_frame_status(self):
+        coord = self._coordinator()
+        a, b = "/gallerys/default/a.jpg", "/gallerys/default/b.jpg"
+        coord._api.get_playlist.return_value = {"list": [{"name": path} for path in (a, b, a)]}
+        snapshots = [{"image": path, "playlist": "All", "play_type": 2} for path in (a, b, a)]
+        coord._api.get_device_info.side_effect = snapshots
+        with patch.object(coord, "async_set_updated_data") as publish:
+            await coord.async_play_from_photo("All", 2, a)
+            self.assertEqual([call.args[0] for call in publish.call_args_list], snapshots)
+        coord._api.show_playlist.assert_awaited_once_with("All")
+        self.assertEqual(coord._api.show_next.await_count, 2)
+        with self.assertRaisesRegex(module.HomeAssistantError, "playlist changed"):
+            await coord.async_play_from_photo("All", 1, a)
+        coord._api.show_playlist.assert_awaited_once()
+
+    async def test_play_from_photo_stops_if_frame_does_not_advance(self):
+        coord = self._coordinator()
+        paths = ["/gallerys/default/a.jpg", "/gallerys/default/b.jpg", "/gallerys/default/c.jpg"]
+        coord._api.get_playlist.return_value = {"list": [{"name": path} for path in paths]}
+        info = {"image": paths[0], "playlist": "All", "play_type": 2}
+        coord._api.get_device_info.return_value = info
+        with (
+            patch.object(coord, "async_set_updated_data") as publish,
+            patch.object(module.asyncio, "sleep", new_callable=AsyncMock),
+            self.assertRaisesRegex(module.HomeAssistantError, "did not confirm photo 2"),
+        ):
+            await coord.async_play_from_photo("All", 2, paths[2])
+        publish.assert_called_with(info)
+        coord._api.show_next.assert_awaited_once()
+
     async def test_schedule_only_uses_enabled_pull_time(self):
         api = object.__new__(EinkCanvasApiClient)
         api._host = "frame.local"

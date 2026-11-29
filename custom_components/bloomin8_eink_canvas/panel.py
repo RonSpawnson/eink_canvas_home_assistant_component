@@ -323,6 +323,12 @@ async def _ws_preview(
                 vol.Required("name"): _NAME,
             },
             {vol.Required("operation"): "save_playlist", vol.Required("playlist"): _PLAYLIST},
+            {
+                vol.Required("operation"): "play_from_photo",
+                vol.Required("name"): _NAME,
+                vol.Required("index"): vol.All(int, vol.Range(min=0)),
+                vol.Required("path"): _IMAGE_PATH,
+            },
             {vol.Required("operation"): "next"},
         ),
     }
@@ -355,6 +361,10 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             success = await runtime.coordinator.async_delete_playlist(update["name"])
         case "show_playlist":
             success = await api.show_playlist(update["name"])
+        case "play_from_photo":
+            await runtime.coordinator.async_play_from_photo(update["name"], update["index"], update["path"])
+            connection.send_result(msg["id"])
+            return
         case "next":
             success = await api.show_next()
         case _:

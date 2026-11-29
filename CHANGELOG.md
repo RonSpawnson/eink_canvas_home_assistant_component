@@ -46,6 +46,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Pick an image from Home Assistant media or attach a file in the Upload image action.
 
 ### Media browser
+- Select **Play from this photo** in a playlist preview to start the playlist and advance to that item. Home Assistant updates the current photo from the frame after each step.
 - Playlist dialogs show three thumbnails per row for fewer than six photos and four for longer playlists, with fewer columns on narrow screens.
 - Green badges in the Library mark the last photo and active local playlist reported by the frame.
 - Swipe through gallery and playlist photo previews on mobile. Swipe right for the next photo and left for the previous one.
