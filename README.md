@@ -87,3 +87,7 @@ logger:
   logs:
     custom_components.bloomin8_eink_canvas: debug
 ```
+
+## Attribution
+
+This fork is based on the [official BLOOMIN8 E-Ink Canvas integration for Home Assistant](https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component), released under the [MIT License](LICENSE).
