@@ -14,6 +14,8 @@ This integration uses Bluetooth to discover, set up and wake up your frame. To c
 
 The goal for this fork is to be temporary. Work is in progress to upstream enhancements from this integration.
 
+See the [integration quality checklist](custom_components/bloomin8_eink_canvas/quality_scale.yaml) for the rule-by-rule audit.
+
 See the [firmware requests](docs/firmware-requests.md) for proposed changes to the frame itself.
 
 ### Pull requests from this fork
@@ -57,6 +59,28 @@ The fork also includes the light and dark integration icons contributed by Frenc
 [pr40]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/40
 [pr41]: https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component/pull/41
 
+## Installation and configuration
+
+Use the Marketplace badge above to download the integration. Restart Home Assistant, then open **Settings → Devices & services**. Select the discovered frame or choose **Add integration → BLOOMIN8 E-Ink Canvas**. With an awake frame on your network, you can also enter its IP address manually.
+
+| Setup field | What to enter |
+| --- | --- |
+| Frame or IP address | Select the frame in range of a connectable Bluetooth proxy, or enter the awake frame’s local IP address. |
+| Network name and password | For a new frame, select its Wi-Fi network or enter a hidden SSID. Home Assistant sends the credentials to the frame over Bluetooth. |
+| Device name | Optional. Leave it blank to keep the existing name. |
+| Wake and sleep sounds | If the buzzer is enabled, choose whether to turn it off. |
+
+On the integration entry, use **Reconfigure** to change the IP address. Open **Configure** to change these options:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Orientation | Portrait | Choose how the frame is mounted. |
+| Image fill mode | Auto | Auto crops when the orientations match and adds a background otherwise. Cover always crops. Contain keeps the whole photo. |
+| Background color | White | Choose white or black for the unused space in Contain mode. |
+| Bluetooth presence | After first Bluetooth sighting | Choose when the Connectivity sensor uses Bluetooth sightings. Wake requests can use Bluetooth in any mode. |
+
+To remove a frame, open its integration entry in **Settings → Devices & services** and select **⋮ → Delete**. Home Assistant removes its local cache. Photos and playlists stay on the frame. After removing the last entry, you can also remove the download from Marketplace and restart Home Assistant.
+
 ## Image actions
 
 Playing a photo from Home Assistant Media uploads it and requests display in the same operation. Home Assistant reduces JPEG quality when needed to fit the frame’s 4 MiB upload limit while preserving the crop and dimensions.
@@ -64,8 +88,29 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
   * `bloomin8_eink_canvas.upload_images_multi`: Upload several photos in one request. Home Assistant caches the gallery entries confirmed by the frame and builds thumbnails from the submitted images.
-  * `bloomin8_eink_canvas.upload_dithered_image_data`: Show raw image data prepared for the frame. Reports invalid base64, wake failures and unconfirmed uploads as action errors; HTTP acceptance does not verify physical screen refresh. [BLOOMIN8 file format reference](https://bloomin8.readme.io/reference/post_image-dataupload).
+  * `bloomin8_eink_canvas.upload_dithered_image_data`: Show raw image data prepared for the frame. Reports wake and upload failures as action errors; HTTP acceptance does not confirm physical refresh. [BLOOMIN8 file format reference](https://bloomin8.readme.io/reference/post_image-dataupload).
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
+
+All five actions accept Home Assistant targets, including frame entities, devices, and areas. Omitting the target applies the action to every loaded frame. The default gallery is `default`.
+
+| Action | Parameters |
+| --- | --- |
+| Upload image | Choose `media` or `url`. Optional: `filename`, `gallery`, `show_now` (default true), and `process` (fit to screen, default true). |
+| Upload image data | Supply `image_data` as base64 or a URL. The same optional filename, gallery, display, and processing settings apply. |
+| Upload multiple images | Supply `images` as one object or a list. Each item takes a `url` or base64 `image_data` and an optional `filename`. Optional: `gallery`, `override` (replace existing files, default false), and `process` (default true). |
+| Upload dithered image data | Supply a `filename` and base64 `dithered_image_data` prepared for the target frame. |
+| Delete image | Supply the `filename` and optionally the `gallery`. |
+
+To start a saved playlist from a dashboard or automation, target the frame’s media player:
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.living_room
+data:
+  media_content_type: playlist
+  media_content_id: "playlist:Family"
+```
 
 ## Troubleshooting (When Things Go Wrong)
 

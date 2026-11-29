@@ -30,16 +30,17 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
             call.get_playlist("All"), call.show_playlist("All"), call.show_next(),
             call.show_next(), call.get_device_info(wake=False),
         ])
-        with self.assertRaisesRegex(module.HomeAssistantError, "playlist changed"):
+        with self.assertRaises(module.HomeAssistantError) as raised:
             await coord.async_play_from_photo("All", 1, a)
+        self.assertEqual(raised.exception.translation_key, "playlist_changed")
         coord._api.show_playlist.assert_awaited_once()
 
     async def test_play_from_photo_reports_where_playback_stopped(self):
         paths = ["/gallerys/default/a.jpg", "/gallerys/default/b.jpg", "/gallerys/default/c.jpg"]
         info = {"image": paths[0], "playlist": "All", "play_type": 2}
         for accepted, count, error in [
-            (False, 1, "could not play photo 2"),
-            (True, 2, "did not confirm photo 3"),
+            (False, 1, "play_position"),
+            (True, 2, "confirm_position"),
         ]:
             with self.subTest(accepted=accepted):
                 coord = self._coordinator()
@@ -48,9 +49,11 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
                 coord._api.get_device_info.return_value = info
                 with (
                     patch.object(coord, "async_set_updated_data") as publish,
-                    self.assertRaisesRegex(module.HomeAssistantError, error),
+                    self.assertRaises(module.HomeAssistantError) as raised,
                 ):
                     await coord.async_play_from_photo("All", 2, paths[2])
+                self.assertEqual(raised.exception.translation_key, error)
+                self.assertEqual(raised.exception.translation_placeholders, {"position": str(count + 1)})
                 self.assertEqual(coord._api.show_next.await_count, count)
                 coord._api.get_device_info.assert_awaited_once_with(wake=False)
                 publish.assert_called_once_with(info)
@@ -265,11 +268,13 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         coord._playlist_details["Daily"] = original
         path = "/gallerys/b/two.jpg"
         coord._api.put_playlist.return_value = False
-        with self.assertRaisesRegex(HomeAssistantError, "Choose a time"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await coord.async_add_photo_to_playlist("Daily", path, None)
+        self.assertEqual(raised.exception.translation_key, "choose_time")
         coord._api.put_playlist.assert_not_called()
-        with self.assertRaisesRegex(HomeAssistantError, "could not save"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await coord.async_add_photo_to_playlist("Daily", path, "12:30:00")
+        self.assertEqual(raised.exception.translation_key, "save_playlist")
         coord._api.put_playlist.assert_awaited_once_with({**original, "list": [{"name": path, "time": "12:30:00"}]})
         self.assertEqual(coord.cached_playlist("Daily"), original)
 
@@ -285,3 +290,32 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         reply.status = 503
         self.assertIsNone(await api.get_playlists(wake=False))
         api.async_ensure_awake.assert_not_awaited()
+
+    async def test_playlist_commands_with_missing_and_invalid_definitions(self):
+        coord = self._coordinator()
+        coord._api.show_playlist.return_value = coord._api.show_next.return_value = False
+        self.assertFalse(await coord.async_start_playlist("Gone"))
+        self.assertFalse(await coord.async_next_photo())
+        coord._api.get_playlist.return_value = None
+        with self.assertRaises(HomeAssistantError):
+            await coord.async_play_from_photo("Gone", 0, "a")
+        with self.assertRaises(HomeAssistantError):
+            await coord.async_add_photo_to_playlist("Gone", "a", None)
+        coord._playlist_details["Bad"] = {"list": [None]}
+        with self.assertRaises(HomeAssistantError):
+            await coord.async_add_photo_to_playlist("Bad", "a", None)
+        coord._api.get_playlists.return_value = None
+        with self.assertRaises(HomeAssistantError):
+            await coord.async_refresh_playlists()
+        coord._api.get_playlists.return_value = [{"name": "Gone"}]
+        with self.assertRaises(HomeAssistantError):
+            await coord.async_refresh_playlists()
+        coord._api.get_device_info.return_value = None
+        coord._api.show_next.return_value = True
+        self.assertTrue(await coord.async_next_photo())
+        self.assertEqual(coord._playlist_deadline, 0)
+
+    def test_invalid_or_incomplete_clocks(self):
+        from custom_components.bloomin8_eink_canvas.playlist_timing import position_at
+        for playlist in ({"list": []}, {"type": "time", "list": [{"name": "a", "time": "invalid"}]}):
+            self.assertIsNone(position_at(playlist, 0, 0, 1000))

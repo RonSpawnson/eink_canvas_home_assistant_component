@@ -66,3 +66,21 @@ class FirmwareTests(IsolatedAsyncioTestCase):
                     get.assert_called_once_with(update._BUCKET, params={"prefix": prefix})
                 self.assertEqual(entity.latest_version, version)
                 self.assertEqual(entry.runtime_data.api_client.mock_calls, [])
+
+    async def test_catalog_outage_and_recovery(self):
+        entry = Mock()
+        entity = update.FrameFirmware(entry, "285")
+        entity.hass = Mock()
+        with patch.object(update, "async_get_clientsession") as session:
+            response = session.return_value.get.return_value.__aenter__.return_value
+            response.raise_for_status = Mock(side_effect=TimeoutError)
+            with self.assertLogs(update._LOGGER, "WARNING") as records:
+                await entity.async_update()
+                await entity.async_update()
+            self.assertEqual(len(records.records), 1)
+            self.assertFalse(entity.available)
+            response.raise_for_status.side_effect = None
+            response.json.return_value = {"items": []}
+            with self.assertLogs(update._LOGGER, "INFO"):
+                await entity.async_update()
+            self.assertTrue(entity.available)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from typing import Any
-import voluptuous as vol
 
 from homeassistant.components import bluetooth
 from homeassistant import config_entries, data_entry_flow
@@ -14,6 +13,8 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
+from . import EinkCanvasConfigEntry
+from .schema import vol
 from .api_client import EinkCanvasApiClient
 from .ble_wake import async_ble_wake
 from .const import (
@@ -128,7 +129,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
+        config_entry: EinkCanvasConfigEntry,
     ) -> config_entries.OptionsFlow:
         return FrameOptionsFlow()
 
@@ -267,7 +268,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     frame.name = name
                     return await self._finish(frame, wifi_provisioned=True)
                 errors["base"] = "name_update_failed"
-        fields = {vol.Optional(CONF_NAME): str}
+        fields: dict[Any, Any] = {vol.Optional(CONF_NAME): str}
         if self._wifi_networks:
             options = [selector.SelectOptionDict(value=name, label=name) for name in self._wifi_networks]
             if conditional:
@@ -309,11 +310,11 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return await self._host_form("manual", None, already_woken=True)
 
     async def _finish(
-        self, frame: _DiscoveredCandidate, entry: config_entries.ConfigEntry | None = None,
+        self, frame: _DiscoveredCandidate, entry: EinkCanvasConfigEntry | None = None,
         *, wifi_provisioned: bool = False, buzzer_action: str | None = None,
     ) -> ConfigFlowResult:
         title = frame.name or DEFAULT_NAME
-        data = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
+        data: dict[str, Any] = {CONF_HOST: frame.host, CONF_NAME: title, CONF_MAC_ADDRESS: frame.bt_mac_norm}
         if (
             frame.bt_mac_norm in self._bluetooth_addresses
             or frame.bt_mac_norm == self._ble_address
@@ -384,7 +385,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         step: str,
         user_input: dict[str, Any] | None,
-        entry: config_entries.ConfigEntry | None = None,
+        entry: EinkCanvasConfigEntry | None = None,
         *,
         already_woken: bool = False,
     ) -> ConfigFlowResult:

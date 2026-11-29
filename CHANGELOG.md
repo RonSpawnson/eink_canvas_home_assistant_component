@@ -7,6 +7,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Image actions and frame entities
+- Image actions stay registered when a frame unloads and report failed or partial uploads to automations. Frame entity names, icons, and action errors use Home Assistant translations.
+- New entries leave the last-update, network-name, and screen-resolution sensors disabled by default. Enable them on the device page when needed.
+
 ### Diagnostics
 - Download current frame and library diagnostics with the frame’s log text in the same JSON file.
 
@@ -32,7 +36,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Gallery and playlist management now uses the Library and its WebSocket API. The integration no longer registers the gallery and playlist actions. To replace `show_playlist` in an automation, call `media_player.play_media` on the frame with `media_content_type: playlist` and `media_content_id: "playlist:Family"` for a playlist named Family.
 
 ### Bug fixes
-- Report raw dithered image upload failures to the calling action, without attempting an upload when the frame cannot be reached.
+- Skip raw dithered uploads when the frame is unreachable and report upload failures to the calling action.
 - Play a still snapshot when a Home Assistant image entity is selected for display.
 - Preserve the 2160 × 3060 panel resolution when processing uploads for the 28.5-inch frame.
 - Get a still from the camera stream if a snapshot is unavailable. Report when the frame accepts an upload but cannot display it.

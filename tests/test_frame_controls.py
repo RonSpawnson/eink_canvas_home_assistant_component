@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from PIL import Image
-import voluptuous as vol
+from custom_components.bloomin8_eink_canvas.schema import vol
 
 from homeassistant.components.camera import helper as camera_helper
 from homeassistant.exceptions import HomeAssistantError
@@ -131,17 +131,17 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             )
             add = Mock()
             await button.async_setup_entry(hass, entry, add)
-            buttons = {entity.name: entity for entity in add.call_args.args[0]}
-            self.assertIn("Wake", buttons)
-            self.assertNotIn("Whistle", buttons)
+            buttons = {entity.translation_key: entity for entity in add.call_args.args[0]}
+            self.assertIn("wake", buttons)
+            self.assertNotIn("whistle", buttons)
             for name, method in (
-                ("Sleep", "sleep"),
-                ("Reboot", "reboot"),
-                ("Clear Screen", "clear_screen"),
+                ("sleep", "sleep"),
+                ("reboot", "reboot"),
+                ("clear_screen", "clear_screen"),
             ):
                 await buttons[name].async_press()
                 getattr(api, method).assert_awaited_once_with()
-            await buttons["Refresh Info"].async_press()
+            await buttons["refresh_info"].async_press()
             coordinator.async_refresh_frame.assert_awaited_once_with()
             player = EinkDisplayMediaPlayer(coordinator, hass, entry, host)
             self.assertTrue(player.has_entity_name)
@@ -170,7 +170,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         with patch.object(button.er, "async_get", return_value=registry):
             await button.async_setup_entry(Mock(), entry, add)
 
-        wake = next(entity for entity in add.call_args.args[0] if entity.name == "Wake")
+        wake = next(entity for entity in add.call_args.args[0] if entity.translation_key == "wake")
         self.assertEqual(wake.entity_category, button.EntityCategory.CONFIG)
         self.assertEqual(wake.unique_id, f"eink_display_{mac}_bt_wake")
         registry.async_get_or_create.assert_called_once_with(
@@ -181,8 +181,9 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         ensure_awake.side_effect = [True, False]
         await wake.async_press()
         ensure_awake.assert_awaited_once_with(force_ble=True, keep_alive=True)
-        with self.assertRaisesRegex(HomeAssistantError, "Could not wake"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await wake.async_press()
+        self.assertEqual(raised.exception.translation_key, "wake_failed")
 
     async def test_wake_keeps_an_online_frame_awake_without_bluetooth(self):
         with patch.object(api_client, "async_get_clientsession"):
@@ -515,10 +516,10 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         api = AsyncMock()
         entry = Mock(entry_id="frame", options={})
         coordinator = Mock(data={"width": 1200}, async_request_refresh=AsyncMock(), async_refresh_frame=AsyncMock())
-        hass.config_entries.async_entries.return_value = [entry]
-        hass.data = {integration.DOMAIN: {"frame": Mock(
+        hass.config_entries.async_loaded_entries.return_value = [entry]
+        entry.runtime_data = Mock(
             api_client=api, coordinator=coordinator, library=Mock(async_upload_image=api.upload_image),
-        )}}
+        )
         integration._register_services(hass)
         action = next(
             call for call in hass.services.async_register.call_args_list

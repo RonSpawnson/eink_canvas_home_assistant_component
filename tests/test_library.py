@@ -173,8 +173,9 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.cache.gallery_title("default"), "Default gallery")
         self.assertTrue(await self.cache.async_rename_gallery("default", "Favorites"))
         self.assertEqual(self.cache.image(path), {"preview": "cached"})
-        with self.assertRaisesRegex(HomeAssistantError, "already uses that name"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await self.cache.async_rename_gallery("Travel", "favorites")
+        self.assertEqual(raised.exception.translation_key, "gallery_exists")
 
         self.store.async_load.return_value = deepcopy(self.store.async_save.await_args.args[0])
         restored = library.FrameLibrary(self.hass, self.api, "frame")
@@ -190,8 +191,9 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.api.get_gallery_images.return_value = {
             "data": [{"name": "another.jpg"}], "more": True, "cursor_next": "another.jpg"
         }
-        with self.assertRaisesRegex(HomeAssistantError, "finish listing"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await self.cache.async_refresh()
+        self.assertEqual(raised.exception.translation_key, "incomplete_gallery")
         self.assertEqual(self.cache.galleries, {"default": {"saved.jpg": {}}})
         self.store.async_save.assert_not_awaited()
 
@@ -246,8 +248,9 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         path = "/gallerys/default/photo.jpg"
         self.cache.galleries = {"default": {"photo.jpg": {}}}
         self.api.async_is_reachable.return_value = False
-        with self.assertRaisesRegex(HomeAssistantError, "asleep or unreachable"):
+        with self.assertRaises(HomeAssistantError) as raised:
             await self.cache.async_refresh(cache_previews=False, wake=False)
+        self.assertEqual(raised.exception.translation_key, "asleep")
         await self.cache.async_cache_missing_previews()
         self.assertFalse(await self.cache.async_refresh_preview(path, wake=False))
         self.api.async_ensure_awake.assert_not_awaited()
@@ -263,3 +266,40 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.api.async_ensure_awake.assert_awaited_once()
         self.assertEqual(self.cache.galleries, {"default": {"b.jpg": {}}})
         self.store.async_save.assert_awaited_once()
+
+    async def test_gallery_creation_deletion_and_preview_cleanup(self):
+        self.api._sanitize_gallery = EinkCanvasApiClient._sanitize_gallery
+        self.api.create_gallery.side_effect = [False, True]
+        self.assertFalse(await self.cache.async_create_gallery("Spring trip"))
+        self.assertTrue(await self.cache.async_create_gallery("Spring trip"))
+        self.assertEqual(self.cache.galleries, {"Spring_trip": {}})
+        self.assertFalse(await self.cache.async_rename_gallery("Missing", "Holiday"))
+        self.assertTrue(await self.cache.async_rename_gallery("Spring_trip", "Holiday"))
+        self.api.delete_gallery.side_effect = [False, True]
+        self.assertFalse(await self.cache.async_delete_gallery("Spring_trip"))
+        self.assertTrue(await self.cache.async_delete_gallery("Spring_trip"))
+        self.assertEqual(self.cache.galleries, {})
+        self.store.async_remove = AsyncMock()
+        directory = self.cache._directory
+        directory.mkdir(parents=True)
+        (directory / "unused.jpg").write_bytes(b"old")
+        await self.cache._async_save()
+        self.assertFalse((directory / "unused.jpg").exists())
+        await self.cache.async_remove()
+        self.assertFalse(directory.exists())
+
+    async def test_invalid_preview_and_gallery_failures_keep_index(self):
+        self.cache.galleries = {"Trips": {"a.jpg": {"preview": "missing"}}}
+        self.assertIsNone(await self.cache.async_get_preview("/gallerys/Trips/a.jpg"))
+        self.assertEqual(self.cache.image("invalid"), {})
+        self.assertFalse(await self.cache.async_refresh_preview("/gallerys/Trips/missing.jpg"))
+        self.api.get_image_bytes.side_effect = [None, b"invalid"]
+        for _ in range(2):
+            self.assertFalse(await self.cache.async_refresh_preview("/gallerys/Trips/a.jpg"))
+        self.api.get_galleries.side_effect = [None, [{"name": "Trips"}]]
+        self.api.get_gallery_images.return_value = None
+        for key in ["list_galleries", "read_gallery"]:
+            with self.assertRaises(HomeAssistantError) as raised:
+                await self.cache.async_refresh()
+            self.assertEqual(raised.exception.translation_key, key)
+        self.assertIn("a.jpg", self.cache.galleries["Trips"])

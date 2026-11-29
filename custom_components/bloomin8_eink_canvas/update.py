@@ -11,7 +11,7 @@ from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import EinkCanvasConfigEntry
@@ -39,6 +39,9 @@ _RELEASE = {
 _LOGGER = logging.getLogger(__name__)
 
 
+PARALLEL_UPDATES = 1
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: EinkCanvasConfigEntry, async_add_entities: AddEntitiesCallback,
 ) -> None:
@@ -50,7 +53,7 @@ async def async_setup_entry(
     def add_when_identified() -> None:
         nonlocal added
         info = runtime.coordinator.data or {}
-        if not added and (track := _SCREEN_TRACK.get(info.get("screen_model"))):
+        if not added and (track := _SCREEN_TRACK.get(info.get("screen_model", ""))):
             added = True
             async_add_entities([FrameFirmware(entry, track)], update_before_add=True)
 
@@ -62,7 +65,7 @@ class FrameFirmware(UpdateEntity):
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_entity_category = EntityCategory.CONFIG
     _attr_has_entity_name = True
-    _attr_name = "Firmware"
+    _attr_translation_key = "firmware"
 
     def __init__(self, entry: EinkCanvasConfigEntry, track: str) -> None:
         self._track = track
@@ -98,6 +101,11 @@ class FrameFirmware(UpdateEntity):
                         break
                     params["pageToken"] = page["nextPageToken"]
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as err:
-            _LOGGER.debug("Could not refresh firmware catalog: %s", err)
+            if self._attr_available:
+                _LOGGER.warning("Firmware catalog unavailable: %s", err)
+            self._attr_available = False
             return
+        if not self._attr_available:
+            _LOGGER.info("Firmware catalog connection restored")
+        self._attr_available = True
         self._attr_latest_version = max(releases, key=lambda v: tuple(map(int, v.split("."))), default=None)
