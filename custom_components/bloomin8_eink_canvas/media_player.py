@@ -28,6 +28,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.exceptions import HomeAssistantError
 
+from . import _encode_upload_jpeg
 from .library import PREVIEW_MEDIA_TYPE
 
 from .const import (
@@ -387,13 +388,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 contain_color
             )
 
-            # Convert to JPEG
-            def save_image():
-                img_byte_arr = BytesIO()
-                image.save(img_byte_arr, format='JPEG', quality=95)
-                return img_byte_arr.getvalue()
-
-            return await self.hass.async_add_executor_job(save_image)
+            return await self.hass.async_add_executor_job(_encode_upload_jpeg, image)
 
         except Exception as err:
             _LOGGER.exception("Error processing image: %s", err)

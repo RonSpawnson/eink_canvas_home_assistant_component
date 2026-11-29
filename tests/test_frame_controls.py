@@ -2,6 +2,7 @@ import asyncio
 import gzip
 from io import BytesIO
 from pathlib import Path
+from random import Random
 from tempfile import TemporaryDirectory
 from time import monotonic
 from types import SimpleNamespace
@@ -22,6 +23,21 @@ from custom_components.bloomin8_eink_canvas.media_player import EinkDisplayMedia
 
 
 class FrameControlTests(IsolatedAsyncioTestCase):
+    def test_detailed_jpeg_fits_frame_upload_without_resizing(self):
+        size = (2160, 3060)
+        photo = Image.frombytes("L", size, Random(42).randbytes(size[0] * size[1])).convert("RGB")
+        original = BytesIO()
+        photo.save(original, format="JPEG", quality=95)
+        self.assertGreater(original.tell(), 4 * 1024 * 1024)
+
+        jpeg = integration._encode_upload_jpeg(photo)
+        body = api_client.EinkCanvasApiClient._build_multipart_image_body(
+            image_data=jpeg, filename="photo.jpg", boundary="frame-upload",
+        )
+        self.assertLessEqual(len(body), 4 * 1024 * 1024)
+        with Image.open(BytesIO(jpeg)) as result:
+            self.assertEqual(result.size, size)
+
     async def test_default_ripple_install_and_selection(self):
         hass = Mock(async_add_executor_job=AsyncMock(side_effect=lambda job, *args: job(*args)))
         session = MagicMock()

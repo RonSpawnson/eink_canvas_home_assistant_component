@@ -620,6 +620,19 @@ async def _get_screen_resolution(
         return _snap_to_supported_sizes(width, height)
     return _snap_to_supported_sizes(1200, 1600)
 
+# The frame limits the complete multipart upload to 4 MiB. Leave room for its headers.
+_MAX_UPLOAD_JPEG_BYTES = 4 * 1024 * 1024 - 1024
+
+
+def _encode_upload_jpeg(image: Image.Image) -> bytes:
+    for quality in range(95, 0, -5):
+        out = BytesIO()
+        image.save(out, format="JPEG", quality=quality)
+        if out.tell() <= _MAX_UPLOAD_JPEG_BYTES:
+            return out.getvalue()
+    raise HomeAssistantError("This image is too large for the frame. Reduce its dimensions and try again.")
+
+
 async def _to_jpeg_bytes(
     hass: HomeAssistant,
     entry: EinkCanvasConfigEntry,
@@ -661,9 +674,7 @@ async def _to_jpeg_bytes(
                 contain_color,
                 crop,
             )
-        out = BytesIO()
-        image.save(out, format="JPEG", quality=95)
-        return out.getvalue()
+        return _encode_upload_jpeg(image)
 
     return await hass.async_add_executor_job(_work)
 

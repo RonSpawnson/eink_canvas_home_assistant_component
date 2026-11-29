@@ -420,6 +420,8 @@ class PanelImageUploadView(HomeAssistantView):
                 apply_exif_orientation=True,
                 crop=crop,
             )
+        except HomeAssistantError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
         except (OSError, ValueError) as err:
             raise web.HTTPBadRequest(text="Could not read this image file.") from err
         library = _library(runtime)
