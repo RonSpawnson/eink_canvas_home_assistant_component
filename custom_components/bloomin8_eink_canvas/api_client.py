@@ -1433,7 +1433,12 @@ class EinkCanvasApiClient:
         *,
         timeout: int = 60,
     ) -> bool:
-        """Upload raw dithered data; HTTP acceptance does not confirm screen refresh."""
+        """Upload pre-processed dithered data via /image/dataUpload.
+
+        HTTP acceptance does not confirm physical screen refresh.
+        Raises HomeAssistantError if the frame is unreachable or the upload
+        cannot be confirmed.
+        """
         try:
             awake = await self.async_ensure_awake()
         except (aiohttp.ClientError, TimeoutError, OSError) as err:

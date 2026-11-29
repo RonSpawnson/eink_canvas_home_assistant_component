@@ -880,10 +880,10 @@ def _register_services(hass: HomeAssistant) -> None:
         try:
             normalized = "".join(str(dithered_b64).split())
             raw = base64.b64decode(normalized, validate=True)
-            if not raw:
-                raise ValueError("Empty image data")
-        except (ValueError, binascii.Error) as err:
+        except ValueError as err:
             raise ServiceValidationError("Invalid base64 in dithered_image_data.") from err
+        if not raw:
+            raise ServiceValidationError("dithered_image_data must not be empty.")
 
         failures: list[str] = []
         for entry in entries:
@@ -893,7 +893,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 if not success:
                     raise HomeAssistantError("Dithered image data upload failed.")
             except HomeAssistantError as err:
-                failures.append(str(err))
+                failures.append(f"{entry.title}: {err}")
                 continue
 
             _LOGGER.debug("Frame accepted dithered image data: %s", filename)
