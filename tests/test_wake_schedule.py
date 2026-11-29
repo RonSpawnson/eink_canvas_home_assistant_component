@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 from custom_components.bloomin8_eink_canvas import coordinator as module
 from custom_components.bloomin8_eink_canvas.api_client import EinkCanvasApiClient
@@ -19,31 +19,39 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         coord = self._coordinator()
         a, b = "/gallerys/default/a.jpg", "/gallerys/default/b.jpg"
         coord._api.get_playlist.return_value = {"list": [{"name": path} for path in (a, b, a)]}
-        snapshots = [{"image": path, "playlist": "All", "play_type": 2} for path in (a, b, a)]
-        coord._api.get_device_info.side_effect = snapshots
+        info = {"image": a, "playlist": "All", "play_type": 2}
+        coord._api.get_device_info.return_value = info
         with patch.object(coord, "async_set_updated_data") as publish:
             await coord.async_play_from_photo("All", 2, a)
-            self.assertEqual([call.args[0] for call in publish.call_args_list], snapshots)
-        coord._api.show_playlist.assert_awaited_once_with("All")
-        self.assertEqual(coord._api.show_next.await_count, 2)
+            publish.assert_called_once_with(info)
+        self.assertEqual(coord._api.method_calls, [
+            call.get_playlist("All"), call.show_playlist("All"), call.show_next(),
+            call.show_next(), call.get_device_info(wake=False),
+        ])
         with self.assertRaisesRegex(module.HomeAssistantError, "playlist changed"):
             await coord.async_play_from_photo("All", 1, a)
         coord._api.show_playlist.assert_awaited_once()
 
-    async def test_play_from_photo_stops_if_frame_does_not_advance(self):
-        coord = self._coordinator()
+    async def test_play_from_photo_reports_where_playback_stopped(self):
         paths = ["/gallerys/default/a.jpg", "/gallerys/default/b.jpg", "/gallerys/default/c.jpg"]
-        coord._api.get_playlist.return_value = {"list": [{"name": path} for path in paths]}
         info = {"image": paths[0], "playlist": "All", "play_type": 2}
-        coord._api.get_device_info.return_value = info
-        with (
-            patch.object(coord, "async_set_updated_data") as publish,
-            patch.object(module.asyncio, "sleep", new_callable=AsyncMock),
-            self.assertRaisesRegex(module.HomeAssistantError, "did not confirm photo 2"),
-        ):
-            await coord.async_play_from_photo("All", 2, paths[2])
-        publish.assert_called_with(info)
-        coord._api.show_next.assert_awaited_once()
+        for accepted, count, error in [
+            (False, 1, "could not play photo 2"),
+            (True, 2, "did not confirm photo 3"),
+        ]:
+            with self.subTest(accepted=accepted):
+                coord = self._coordinator()
+                coord._api.get_playlist.return_value = {"list": [{"name": path} for path in paths]}
+                coord._api.show_next.return_value = accepted
+                coord._api.get_device_info.return_value = info
+                with (
+                    patch.object(coord, "async_set_updated_data") as publish,
+                    self.assertRaisesRegex(module.HomeAssistantError, error),
+                ):
+                    await coord.async_play_from_photo("All", 2, paths[2])
+                self.assertEqual(coord._api.show_next.await_count, count)
+                coord._api.get_device_info.assert_awaited_once_with(wake=False)
+                publish.assert_called_once_with(info)
 
     async def test_schedule_only_uses_enabled_pull_time(self):
         api = object.__new__(EinkCanvasApiClient)

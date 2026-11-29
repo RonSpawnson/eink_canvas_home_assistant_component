@@ -47,7 +47,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ### Media browser
 - Playlist photo previews place **Play from this photo** above **Send to canvas** on the right, with **Delete photo** on the left.
-- Select **Play from this photo** in a playlist preview to start the playlist and advance to that item. Home Assistant updates the current photo from the frame after each step.
+- Select **Play from this photo** in a playlist preview to start the playlist and advance to that item. Home Assistant checks the current photo once when the frame accepts the last command or rejects a command.
 - Playlist dialogs show three thumbnails per row for fewer than six photos and four for longer playlists, with fewer columns on narrow screens.
 - Green badges in the Library mark the last photo and active local playlist reported by the frame.
 - Swipe through gallery and playlist photo previews on mobile. Swipe right for the next photo and left for the previous one.

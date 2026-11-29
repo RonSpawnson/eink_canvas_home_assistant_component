@@ -30,7 +30,7 @@ The goal for this fork is to be temporary. Work is in progress to upstream enhan
 | Area | What changes for users |
 | --- | --- |
 | Setup and options | Choose a nearby frame, configure its Wi-Fi over Bluetooth, and turn off its wake and sleep sounds. During Wi-Fi setup, Home Assistant can download the default ripple effect for the screen model. Adjust image orientation, fill, and background color in the integration options. |
-| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. |
+| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. **Now showing** updates when the frame reports its final photo. |
 | Media browser | Browse frame galleries and local playlists, play an entire playlist or a single photo, and send a still from a Home Assistant camera or image entity. |
 | Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. **Refresh library** syncs external changes and reuses previews already saved. |
 | Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant fits the JPEG to the frame’s upload limit and supports the 28.5-inch screen at 2160 × 3060. |

@@ -241,28 +241,26 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
                 raise HomeAssistantError("The playlist changed. Refresh the library and select the photo again.")
 
             # Firmware 0.3.1 starts at list[0] even when /show includes an image path.
-            for position, expected in enumerate(paths[:index + 1]):
+            for position in range(index + 1):
                 if position == 0:
                     accepted = await self._api.show_playlist(name)
                 else:
                     accepted = await self._api.show_next()
-                for attempt in range(5):
-                    if attempt:
-                        await asyncio.sleep(0.25)
-                    info = await self._api.get_device_info(wake=False)
-                    if info:
-                        self.async_set_updated_data(info)
-                    if not accepted:
-                        raise HomeAssistantError(f"The frame could not play photo {position + 1}.")
-                    if (
-                        info
-                        and info.get("play_type") in (2, "2")
-                        and info.get("playlist") == name
-                        and info.get("image") == expected
-                    ):
-                        break
-                else:
-                    raise HomeAssistantError(f"The frame did not confirm photo {position + 1}. Playback may have changed.")
+                if not accepted:
+                    break
+
+            info = await self._api.get_device_info(wake=False)
+            if info:
+                self.async_set_updated_data(info)
+            if not accepted:
+                raise HomeAssistantError(f"The frame could not play photo {position + 1}.")
+            if (
+                not info
+                or info.get("play_type") not in (2, "2")
+                or info.get("playlist") != name
+                or info.get("image") != path
+            ):
+                raise HomeAssistantError(f"The frame did not confirm photo {index + 1}. Playback may have changed.")
 
     async def async_delete_playlist(self, name: str) -> bool:
         async with self._playlist_lock:
