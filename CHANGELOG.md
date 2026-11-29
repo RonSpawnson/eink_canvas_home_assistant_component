@@ -7,6 +7,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Image actions and frame entities
+- Image actions stay registered when a frame unloads and report failed or partial uploads to automations. Frame entity names, icons, and action errors use Home Assistant translations.
+- New entries leave the last-update, network-name, and screen-resolution sensors disabled by default. Enable them on the device page when needed.
+
 ### Diagnostics
 - Download current frame and library diagnostics with the frame’s log text in the same JSON file.
 

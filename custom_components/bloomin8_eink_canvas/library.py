@@ -8,7 +8,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, TypeGuard
 
 from PIL import Image
 
@@ -25,7 +25,7 @@ _PAGE_SIZE = 100
 _PREVIEW_BATCH_SIZE = 3
 
 
-def is_path_segment(value: Any) -> bool:
+def is_path_segment(value: object) -> TypeGuard[str]:
     return (
         isinstance(value, str)
         and bool(value)
@@ -41,11 +41,11 @@ class FrameLibrary:
     ) -> None:
         self._hass = hass
         self._api = api
-        self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.library.{entry_id}")
+        self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.library.{entry_id}")
         self._directory = Path(hass.config.path(".storage", f"{DOMAIN}.previews", entry_id))
         self._lock = asyncio.Lock()
         self._on_change = on_change
-        self.galleries: dict[str, dict[str, dict]] = {}
+        self.galleries: dict[str, dict[str, dict[str, Any]]] = {}
         self._gallery_titles: dict[str, str] = {}
         self.synced = False
 
@@ -58,10 +58,10 @@ class FrameLibrary:
     def gallery_title(self, name: str) -> str:
         return self._gallery_titles.get(name, "Default gallery" if name == "default" else name)
 
-    def image(self, path: str) -> dict:
+    def image(self, path: str) -> dict[str, Any]:
         return self._image_entry(path) or {}
 
-    def _image_entry(self, path: str) -> dict | None:
+    def _image_entry(self, path: str) -> dict[str, Any] | None:
         parts = path.split("/")
         if len(parts) == 4 and parts[:2] == ["", "gallerys"]:
             return self.galleries.get(parts[2], {}).get(parts[3])
@@ -129,7 +129,7 @@ class FrameLibrary:
                 temporary.unlink(missing_ok=True)
         return key
 
-    async def _async_cache_preview(self, path: str, image: dict, *, raw: bytes | None = None) -> bool:
+    async def _async_cache_preview(self, path: str, image: dict[str, Any], *, raw: bytes | None = None) -> bool:
         if raw is None:
             raw = await self._api.get_image_bytes(path, wake=False, check_reachable=False)
         if not raw:
@@ -141,7 +141,7 @@ class FrameLibrary:
             return False
         return True
 
-    async def _async_read_gallery(self, gallery: str) -> dict[str, dict]:
+    async def _async_read_gallery(self, gallery: str) -> dict[str, dict[str, Any]]:
         images = {}
         offset = 0
         cursor = None
@@ -151,7 +151,10 @@ class FrameLibrary:
                 gallery, offset, _PAGE_SIZE, full=True, cursor=cursor, wake=False
             )
             if page is None:
-                raise HomeAssistantError(f"Could not read gallery {gallery}.")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="read_gallery",
+                    translation_placeholders={"gallery": str(gallery)},
+                )
             rows = page["data"]
             for row in rows:
                 if isinstance(row, dict) and is_path_segment(name := row.get("name")):
@@ -162,17 +165,20 @@ class FrameLibrary:
                     return images
                 cursor = page.get("cursor_next")
                 if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
-                    raise HomeAssistantError(f"The frame could not finish listing gallery {gallery}.")
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="incomplete_gallery",
+                        translation_placeholders={"gallery": str(gallery)},
+                    )
                 seen_cursors.add(cursor)
             elif rows and offset < (page.get("total") or 0):
                 continue
             else:
                 return images
 
-    async def _async_read_index(self) -> dict[str, dict[str, dict]]:
+    async def _async_read_index(self) -> dict[str, dict[str, dict[str, Any]]]:
         galleries = await self._api.get_galleries(wake=False)
         if galleries is None:
-            raise HomeAssistantError("Could not read the frame's galleries.")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="list_galleries")
         return {
             gallery["name"]: await self._async_read_gallery(gallery["name"])
             for gallery in galleries
@@ -189,7 +195,7 @@ class FrameLibrary:
         async with self._lock:
             reachable = await self._api.async_ensure_awake() if wake else await self._api.async_is_reachable()
             if not reachable:
-                raise HomeAssistantError("The frame is asleep or unreachable.")
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="asleep")
             async with keep_awake_during_sync(self._api):
                 updated = await self._async_read_index()
                 preview_keys = await self._hass.async_add_executor_job(
@@ -230,7 +236,7 @@ class FrameLibrary:
             return missing
 
     @staticmethod
-    def _missing_previews(galleries: dict[str, dict[str, dict]]) -> list[tuple[str, dict]]:
+    def _missing_previews(galleries: dict[str, dict[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
         return [
             (f"/gallerys/{gallery}/{name}", image)
             for gallery, images in galleries.items()
@@ -238,7 +244,7 @@ class FrameLibrary:
             if not image.get("preview")
         ]
 
-    async def _async_fill_previews(self, pending: list[tuple[str, dict]]) -> int:
+    async def _async_fill_previews(self, pending: list[tuple[str, dict[str, Any]]]) -> int:
         missing = 0
         for start in range(0, len(pending), _PREVIEW_BATCH_SIZE):
             results = await asyncio.gather(*(
@@ -275,12 +281,12 @@ class FrameLibrary:
                 other != name and self.gallery_title(other).casefold() == title.casefold()
                 for other in self.galleries
             ):
-                raise HomeAssistantError("A gallery already uses that name.")
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="gallery_exists")
             self._gallery_titles[name] = title
             await self._async_save()
             return True
 
-    async def async_delete_images(self, paths: list[str]) -> dict:
+    async def async_delete_images(self, paths: list[str]) -> dict[str, Any]:
         async with self._lock:
             await self._api.async_ensure_awake()
             deleted, failed = [], []
@@ -321,7 +327,9 @@ class FrameLibrary:
                 if not isinstance(result, dict) or result.get("status") != "uploaded":
                     continue
                 path = result.get("path")
-                parts = path.split("/") if isinstance(path, str) else []
+                if not isinstance(path, str):
+                    continue
+                parts = path.split("/")
                 if len(parts) != 4 or parts[:2] != ["", "gallerys"] or not all(map(is_path_segment, parts[2:])):
                     continue
                 folder, filename = parts[2:]

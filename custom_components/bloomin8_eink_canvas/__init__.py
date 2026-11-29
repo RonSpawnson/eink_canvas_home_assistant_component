@@ -4,34 +4,36 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from io import BytesIO
 import logging
 import re
 import unicodedata
 from urllib.parse import urlparse
-import voluptuous as vol
 from datetime import datetime
-from typing import Any, Callable, TypeAlias
+from typing import Any
 
 from PIL import Image, ImageOps
-import async_timeout
+import aiohttp
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.helpers.selector import MediaSelector
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform, CONF_HOST, CONF_NAME
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.const import EVENT_COMPONENT_LOADED, Platform, CONF_HOST, CONF_NAME
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.helpers.service import async_extract_config_entry_ids
 from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 
 from .coordinator import EinkCanvasDeviceInfoCoordinator, STORAGE_KEY_PREFIX, STORAGE_VERSION
 
 from .api_client import EinkCanvasApiClient
+from .schema import vol
 from .library import FrameLibrary
 from .const import (
     DOMAIN,
@@ -51,7 +53,6 @@ from .const import (
     FILL_MODE_CONTAIN,
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
-    SERVICE_NAMES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,11 +67,10 @@ class RuntimeData:
     frame_id: str
     api_client: EinkCanvasApiClient
     coordinator: EinkCanvasDeviceInfoCoordinator
-    unsub_coordinator_listener: Callable[[], None] | None = None
     library: FrameLibrary | None = None
     _library_sync_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
-    async def async_initialize_library(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    async def async_initialize_library(self, hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> None:
         library = self.library
         if library is None or (library.synced and self.coordinator.playlists_cached):
             return
@@ -81,7 +81,7 @@ class RuntimeData:
             try:
                 if not self.coordinator.playlists_cached:
                     if not needs_index and not await self.api_client.async_ensure_awake():
-                        raise HomeAssistantError("The frame is asleep or unreachable.")
+                        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="asleep")
                     await self.coordinator.async_refresh_playlists()
             finally:
                 if needs_index:
@@ -93,12 +93,12 @@ class RuntimeData:
 
     async def async_refresh_library(self, *, wake: bool = True, initial: bool = False) -> int:
         if self.library is None:
-            raise HomeAssistantError("Frame library is unavailable.")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="library_unavailable")
         async with self._library_sync_lock:
             if initial and self.library.synced:
                 if not self.coordinator.playlists_cached:
                     if wake and not await self.api_client.async_ensure_awake():
-                        raise HomeAssistantError("The frame is asleep or unreachable.")
+                        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="asleep")
                     await self.coordinator.async_refresh_playlists()
                 return await self.library.async_cache_missing_previews()
             missing = await self.library.async_refresh(wake=wake)
@@ -107,7 +107,7 @@ class RuntimeData:
 
 
 # Extend ConfigEntry to type hint runtime_data
-EinkCanvasConfigEntry: TypeAlias = ConfigEntry
+type EinkCanvasConfigEntry = ConfigEntry[RuntimeData]
 
 
 # Supported platforms
@@ -121,15 +121,24 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the BLOOMIN8 E-Ink Canvas component."""
     from .panel import async_setup_panel
 
+    if "bluetooth" not in hass.config.components:
+        @callback
+        def clear_bluetooth_issue(event: Event) -> None:
+            if event.data["component"] == "bluetooth":
+                ir.async_delete_issue(hass, DOMAIN, "bluetooth_missing")
+                cancel()
+
+        cancel = hass.bus.async_listen(EVENT_COMPONENT_LOADED, clear_bluetooth_issue)
+    _register_services(hass)
     await async_setup_panel(hass)
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> bool:
     if entry.version != 1:
         return False
     if entry.minor_version >= 9:
@@ -157,7 +166,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             options.setdefault(key, data.pop(key))
     data.pop("ble_auto_wake", None)
 
-    cached = await Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry.entry_id}").async_load()
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry.entry_id}")
+    cached = await store.async_load()
     cached = cached or {}
     mac = normalize_bt_mac(cached.get("bt_mac")) or normalize_bt_mac(data.get(CONF_MAC_ADDRESS))
     if mac:
@@ -250,16 +260,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     )
     entry.runtime_data = runtime_data
 
-    # Store runtime data in hass.data for multi-device service lookup
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = runtime_data
-
     device_registry = dr.async_get(hass)
 
     @callback
-    def _register_frame(info: dict) -> None:
+    def _register_frame(info: dict[str, Any]) -> None:
         # Partial snapshots must preserve details learned on a previous wake.
-        metadata = {}
+        metadata: dict[str, Any] = {}
         for source, registry_key in (("version", "sw_version"), ("board_model", "hw_version"), ("sn", "serial_number")):
             value = info.get(source)
             if isinstance(value, str) and value.strip():
@@ -284,25 +290,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
                 hass.config_entries.async_schedule_reload(entry.entry_id)
             _register_frame(coordinator.data)
 
-    runtime_data.unsub_coordinator_listener = coordinator.async_add_listener(_on_coordinator_update)
+    entry.async_on_unload(coordinator.async_add_listener(_on_coordinator_update))
 
     # Load cached data from disk first (survives HA restarts).
     await coordinator.async_load_cached_data()
     await library.async_load()
+    # A saved snapshot or Bluetooth wake route lets the Library work while the frame sleeps.
+    needs_first_contact = coordinator.data is None and not mac_address
+    if needs_first_contact:
+        await coordinator.async_refresh()
+        if coordinator.data is None:
+            raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="first_contact")
     _register_frame(coordinator.data or {})
-
-    # Register services (only once, on first entry)
-    if not hass.services.has_service(DOMAIN, "upload_image_url"):
-        _register_services(hass)
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     from .panel import async_show_panel
 
     await async_show_panel(hass)
-    entry.async_create_background_task(
-        hass, coordinator.async_refresh(), "BLOOMIN8 startup refresh", eager_start=False
-    )
+    if not needs_first_contact:
+        entry.async_create_background_task(
+            hass, coordinator.async_refresh(), "BLOOMIN8 startup refresh", eager_start=False
+        )
 
     return True
 
@@ -312,31 +321,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
 # ---------------------------------------------------------------------------
 
 
-def _get_entries_from_service_call(
+async def _get_entries_from_service_call(
     hass: HomeAssistant,
     call: ServiceCall,
 ) -> list[EinkCanvasConfigEntry]:
-    """Resolve service call targets to config entries.
-
-    If no target is specified (entity_id/device_id), returns all loaded entries
-    (backwards-compatible behavior) and logs a warning.
-    """
-    entity_ids: list[str] | None = call.data.get(ATTR_ENTITY_ID)
-    device_ids: list[str] | None = call.data.get(ATTR_DEVICE_ID)
-
-    # Normalize to lists
-    if entity_ids is not None and not isinstance(entity_ids, list):
-        entity_ids = [entity_ids]
-    if device_ids is not None and not isinstance(device_ids, list):
-        device_ids = [device_ids]
-
-    # No target specified -> all entries (backwards-compatible)
-    if not entity_ids and not device_ids:
-        all_entries = [
-            e
-            for e in hass.config_entries.async_entries(DOMAIN)
-            if e.entry_id in hass.data.get(DOMAIN, {})
-        ]
+    all_entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not call.data.keys() & {ATTR_ENTITY_ID, ATTR_DEVICE_ID, "area_id", "floor_id", "label_id"}:
+        if not all_entries:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_frames")
         if len(all_entries) > 1:
             _LOGGER.warning(
                 "No target specified for service %s; applying to all %d devices",
@@ -345,41 +337,11 @@ def _get_entries_from_service_call(
             )
         return all_entries
 
-    entry_ids: set[str] = set()
-
-    if entity_ids:
-        entity_registry = er.async_get(hass)
-        for entity_id in entity_ids:
-            if entity := entity_registry.async_get(entity_id):
-                if entity.config_entry_id:
-                    entry_ids.add(entity.config_entry_id)
-
-    if device_ids:
-        device_registry = dr.async_get(hass)
-        for device_id in device_ids:
-            if device := device_registry.async_get(device_id):
-                for eid in device.config_entries:
-                    entry_ids.add(eid)
-
-    entries: list[EinkCanvasConfigEntry] = []
-    domain_data = hass.data.get(DOMAIN, {})
-    for entry_id in entry_ids:
-        if entry_id in domain_data:
-            entry = hass.config_entries.async_get_entry(entry_id)
-            if entry:
-                entries.append(entry)
-
+    entry_ids = await async_extract_config_entry_ids(call)
+    entries = [entry for entry in all_entries if entry.entry_id in entry_ids]
+    if not entries:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="target_frame")
     return entries
-
-
-def _get_runtime_data(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> RuntimeData:
-    """Get runtime data for an entry from hass.data."""
-    return hass.data[DOMAIN][entry.entry_id]
-
-
-# ---------------------------------------------------------------------------
-# Stateless helper functions (moved out of closure)
-# ---------------------------------------------------------------------------
 
 
 def _derive_filename_from_url(url: str) -> str:
@@ -572,7 +534,7 @@ def _process_with_orientation(
     return processed
 
 
-def _portrait_resolution(device_info: dict | None) -> tuple[int, int]:
+def _portrait_resolution(device_info: dict[str, Any] | None) -> tuple[int, int]:
     """Use physical dimensions in portrait order before applying the configured rotation."""
     info = device_info or {}
     try:
@@ -589,7 +551,7 @@ async def _get_screen_resolution(
     entry: EinkCanvasConfigEntry,
 ) -> tuple[int, int]:
     """Get screen resolution from device info, with safe fallback."""
-    runtime_data = _get_runtime_data(hass, entry)
+    runtime_data = entry.runtime_data
     device_info = runtime_data.coordinator.data
 
     if not device_info:
@@ -607,7 +569,7 @@ def _encode_upload_jpeg(image: Image.Image) -> bytes:
         image.save(out, format="JPEG", quality=quality)
         if out.tell() <= _MAX_UPLOAD_JPEG_BYTES:
             return out.getvalue()
-    raise HomeAssistantError("This image is too large for the frame. Reduce its dimensions and try again.")
+    raise HomeAssistantError(translation_domain=DOMAIN, translation_key="image_size")
 
 
 async def _to_jpeg_bytes(
@@ -630,7 +592,7 @@ async def _to_jpeg_bytes(
 
     def _work() -> bytes:
         try:
-            image = Image.open(BytesIO(raw))
+            image: Image.Image = Image.open(BytesIO(raw))
         except Exception as err:
             head = raw[:32]
             head_hex = head.hex()
@@ -670,7 +632,7 @@ def _register_services(hass: HomeAssistant) -> None:
     async def _download_bytes(hass: HomeAssistant, url: str) -> bytes:
         """Download bytes from a URL."""
         session = async_get_clientsession(hass)
-        async with async_timeout.timeout(30):
+        async with asyncio.timeout(30):
             async with session.get(url, allow_redirects=True) as resp:
                 if resp.status != 200:
                     raise ValueError(f"download failed ({resp.status})")
@@ -693,89 +655,88 @@ def _register_services(hass: HomeAssistant) -> None:
 
         return raw
 
-    # ---------------------------------------------------------------------------
-    # Service handlers (iterate over targeted entries)
-    # ---------------------------------------------------------------------------
+    async def apply_to_frames(entries: list[EinkCanvasConfigEntry], action: Callable[[EinkCanvasConfigEntry], Awaitable[None]]) -> None:
+        failures = []
+        for entry in entries:
+            try:
+                await action(entry)
+            except (HomeAssistantError, aiohttp.ClientError, OSError, ValueError) as err:
+                if len(entries) == 1 and isinstance(err, HomeAssistantError):
+                    raise
+                failures.append(f"{entry.title}: {err}")
+        if failures:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="frame_action",
+                translation_placeholders={"detail": str(', '.join(failures))},
+            )
+
+    async def upload_photo(entries: list[EinkCanvasConfigEntry], call: ServiceCall, raw: bytes, filename: str) -> None:
+        async def upload(entry: EinkCanvasConfigEntry) -> None:
+            screen_w, screen_h = await _get_screen_resolution(hass, entry)
+            jpeg = await _to_jpeg_bytes(
+                hass, entry, raw, process=call.data["process"], screen_width=screen_w, screen_height=screen_h,
+            )
+            library = entry.runtime_data.library
+            if library is None or not await library.async_upload_image(
+                jpeg, _sanitize_filename(filename), gallery=call.data["gallery"], show_now=call.data["show_now"],
+            ):
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="upload_image")
+            await entry.runtime_data.coordinator.async_request_refresh()
+
+        await apply_to_frames(entries, upload)
 
     async def handle_upload_image_url(call: ServiceCall) -> None:
-        entries = _get_entries_from_service_call(hass, call)
-        if not entries:
-            return
-        if media := call.data.get("media"):
-            source_id = media["media_content_id"]
-            title = media.get("metadata", {}).get("title")
-            if media_source.is_media_source_id(source_id):
-                image = await media_source.async_get_media_image(hass, source_id)
-                if image is not None:
-                    raw = image.content
-                else:
-                    resolved = await media_source.async_resolve_media(hass, source_id, None)
-                    if resolved.path is not None:
-                        raw = await hass.async_add_executor_job(resolved.path.read_bytes)
+        entries = await _get_entries_from_service_call(hass, call)
+        try:
+            if media := call.data.get("media"):
+                source_id = media["media_content_id"]
+                title = media.get("metadata", {}).get("title")
+                if media_source.is_media_source_id(source_id):
+                    image = await media_source.async_get_media_image(hass, source_id)
+                    if image is not None:
+                        raw = image.content
                     else:
-                        url = async_process_play_media_url(hass, resolved.url)
-                        raw = await _download_bytes(hass, url)
-            elif _looks_like_url(source_id):
+                        resolved = await media_source.async_resolve_media(hass, source_id, None)
+                        if resolved.path is not None:
+                            raw = await hass.async_add_executor_job(resolved.path.read_bytes)
+                        else:
+                            url = async_process_play_media_url(hass, resolved.url)
+                            raw = await _download_bytes(hass, url)
+                elif _looks_like_url(source_id):
+                    raw = await _download_bytes(hass, source_id)
+                else:
+                    raise ServiceValidationError(translation_domain=DOMAIN, translation_key="image_source")
+            elif "url" in call.data:
+                source_id = call.data["url"]
+                title = None
                 raw = await _download_bytes(hass, source_id)
             else:
-                raise ServiceValidationError("Select an image from a media source or web URL.")
-        elif "url" in call.data:
-            source_id = call.data["url"]
-            title = None
-            raw = await _download_bytes(hass, source_id)
-        else:
-            raise ServiceValidationError("Select an image or enter its URL.")
-
-        gallery = call.data.get("gallery", "default")
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="select_image")
+        except (aiohttp.ClientError, OSError, ValueError) as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="read_image") from err
         filename = call.data.get("filename") or title or _derive_filename_from_url(source_id)
-        safe_filename = _sanitize_filename(filename)
-        show_now = bool(call.data.get("show_now", True))
-        process = bool(call.data.get("process", True))
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            if safe_filename != filename:
-                _LOGGER.warning(f"Filename sanitized: '{filename}' -> '{safe_filename}'")
-            try:
-                screen_w, screen_h = await _get_screen_resolution(hass, entry)
-                jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
-                uploaded_path = await runtime_data.library.async_upload_image(
-                    jpeg,
-                    safe_filename,
-                    gallery=gallery,
-                    show_now=show_now,
-                )
-                if uploaded_path:
-                    _LOGGER.debug(f"Uploaded image from URL to {uploaded_path}")
-                    await runtime_data.coordinator.async_request_refresh()
-                else:
-                    _LOGGER.error("Frame rejected the image upload")
-            except Exception as err:
-                _LOGGER.exception("Error in upload_image_url service: %s", err)
-                _LOGGER.error(f"Upload image URL failed: {err}")
+        await upload_photo(entries, call, raw, filename)
 
     async def handle_upload_images_multi(call: ServiceCall) -> None:
         """Upload multiple images in one request via /image/uploadMulti."""
-        entries = _get_entries_from_service_call(hass, call)
+        entries = await _get_entries_from_service_call(hass, call)
         gallery = call.data.get("gallery", "default")
         override = bool(call.data.get("override", False))
         process = bool(call.data.get("process", True))
         images_in = call.data.get("images")
 
         if not images_in:
-            _LOGGER.error("Missing images for upload_images_multi")
-            return
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="select_images")
 
         if isinstance(images_in, dict):
             images_list: list[Any] = [images_in]
         elif isinstance(images_in, list):
             images_list = images_in
         else:
-            _LOGGER.error("Field 'images' must be a list or an object")
-            return
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="image_list")
 
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
+        async def upload(entry: EinkCanvasConfigEntry) -> None:
+            runtime_data = entry.runtime_data
             screen_w, screen_h = await _get_screen_resolution(hass, entry)
             prepared: list[tuple[str, bytes]] = []
             skipped = 0
@@ -819,106 +780,59 @@ def _register_services(hass: HomeAssistant) -> None:
                     _LOGGER.warning(f"upload_images_multi: failed to prepare item #{idx}: {err}")
 
             if not prepared:
-                _LOGGER.error("upload_images_multi: no valid images to upload")
-                continue
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="empty_batch")
+            if runtime_data.library is None or not await runtime_data.library.async_upload_images_multi(
+                prepared, gallery=gallery, override=override,
+            ):
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="incomplete_batch")
+            await runtime_data.coordinator.async_request_refresh()
+            if skipped:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="skipped_images",
+                    translation_placeholders={"skipped": str(skipped)},
+                )
 
-            success = await runtime_data.library.async_upload_images_multi(prepared, gallery=gallery, override=override)
-            if success:
-                _LOGGER.debug(f"Submitted {len(prepared)} images via uploadMulti to gallery '{gallery}' (skipped={skipped})")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                _LOGGER.error(f"The frame did not confirm every file in the batch for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})")
+        await apply_to_frames(entries, upload)
 
     async def handle_upload_image_data(call: ServiceCall) -> None:
-        """Upload an image provided as base64-encoded bytes."""
-        entries = _get_entries_from_service_call(hass, call)
-        image_data_b64 = call.data["image_data"]
-        gallery = call.data.get("gallery", "default")
+        entries = await _get_entries_from_service_call(hass, call)
+        try:
+            raw = await _resolve_raw_image_bytes_from_service_field(hass, call.data["image_data"])
+        except (aiohttp.ClientError, OSError, ValueError) as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="image_data") from err
         filename = call.data.get("filename") or f"ha_{int(datetime.now().timestamp() * 1000)}.jpg"
-        safe_filename = _sanitize_filename(filename)
-        show_now = bool(call.data.get("show_now", True))
-        process = bool(call.data.get("process", True))
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            if safe_filename != filename:
-                _LOGGER.warning(f"Filename sanitized: '{filename}' -> '{safe_filename}'")
-
-            try:
-                raw = await _resolve_raw_image_bytes_from_service_field(hass, image_data_b64)
-            except Exception as err:
-                _LOGGER.error(f"Invalid image_data (expected base64 or URL): {err}")
-                continue
-
-            try:
-                screen_w, screen_h = await _get_screen_resolution(hass, entry)
-                jpeg = await _to_jpeg_bytes(hass, entry, raw, process=process, screen_width=screen_w, screen_height=screen_h)
-                uploaded_path = await runtime_data.library.async_upload_image(
-                    jpeg,
-                    safe_filename,
-                    gallery=gallery,
-                    show_now=show_now,
-                )
-                if uploaded_path:
-                    _LOGGER.debug(f"Uploaded image data to {uploaded_path}")
-                    await runtime_data.coordinator.async_request_refresh()
-                else:
-                    _LOGGER.error(f"Upload failed for image data: {safe_filename}")
-            except Exception as err:
-                _LOGGER.exception("Error in upload_image_data service: %s", err)
-                _LOGGER.error(f"Upload image data failed: {err}")
+        await upload_photo(entries, call, raw, filename)
 
     async def handle_upload_dithered_image_data(call: ServiceCall) -> None:
-        """Upload dithered raw image data (advanced)."""
-        entries = _get_entries_from_service_call(hass, call)
-        dithered_b64 = call.data["dithered_image_data"]
-        filename = call.data["filename"]
-
+        entries = await _get_entries_from_service_call(hass, call)
         try:
-            normalized = "".join(str(dithered_b64).split())
-            raw = base64.b64decode(normalized, validate=True)
-        except Exception:
-            _LOGGER.error("Invalid base64 in dithered_image_data")
-            return
+            raw = base64.b64decode("".join(call.data["dithered_image_data"].split()), validate=True)
+        except ValueError as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="frame_data") from err
 
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.upload_dithered_image_data(raw, filename)
-            if success:
-                _LOGGER.debug(f"Uploaded dithered image data: {filename}")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                _LOGGER.error(f"Dithered image data upload failed: {filename}")
+        async def upload(entry: EinkCanvasConfigEntry) -> None:
+            if not await entry.runtime_data.api_client.upload_dithered_image_data(raw, call.data["filename"]):
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="invalid_frame_data")
+            await entry.runtime_data.coordinator.async_request_refresh()
+
+        await apply_to_frames(entries, upload)
 
     async def handle_delete_image(call: ServiceCall) -> None:
-        """Delete an image from a gallery."""
-        entries = _get_entries_from_service_call(hass, call)
-        filename = call.data.get("filename") or call.data.get("image")
-        gallery = call.data.get("gallery", "default")
+        entries = await _get_entries_from_service_call(hass, call)
 
-        if not filename:
-            _LOGGER.error("Missing filename for delete_image")
-            return
+        async def delete(entry: EinkCanvasConfigEntry) -> None:
+            path = f"/gallerys/{call.data['gallery']}/{call.data['filename']}"
+            library = entry.runtime_data.library
+            if library is None or (await library.async_delete_images([path]))["failed"]:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="delete_photo")
 
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.delete_image(filename, gallery=gallery)
-            if success:
-                _LOGGER.debug(f"Deleted image: {gallery}/{filename}")
-            else:
-                _LOGGER.error(f"Delete image failed: {gallery}/{filename}")
+        await apply_to_frames(entries, delete)
 
     # ---------------------------------------------------------------------------
     # Service registration
     # ---------------------------------------------------------------------------
 
-    services: list[tuple[str, Any, dict]] = [
+    services: list[tuple[str, Callable[[ServiceCall], Coroutine[Any, Any, None]], dict[Any, Any]]] = [
         (
             "upload_image_url",
             handle_upload_image_url,
@@ -985,29 +899,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) 
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
-    if unload_ok:
-        # Detach coordinator listener (if any).
-        runtime_data = getattr(entry, "runtime_data", None)
-        if runtime_data is not None and getattr(runtime_data, "unsub_coordinator_listener", None):
-            try:
-                runtime_data.unsub_coordinator_listener()  # type: ignore[misc]
-            except Exception:
-                _LOGGER.debug("Failed to unsubscribe coordinator listener", exc_info=True)
+    if unload_ok and not any(
+        other.entry_id != entry.entry_id for other in hass.config_entries.async_loaded_entries(DOMAIN)
+    ):
+        from .panel import async_hide_panel
 
-        # Remove this entry from hass.data
-        if DOMAIN in hass.data and entry.entry_id in hass.data[DOMAIN]:
-            hass.data[DOMAIN].pop(entry.entry_id)
-
-        # Only remove services when the last entry is unloaded
-        if not hass.data.get(DOMAIN):
-            from .panel import async_hide_panel
-
-            async_hide_panel(hass)
-            for service in SERVICE_NAMES:
-                if hass.services.has_service(DOMAIN, service):
-                    hass.services.async_remove(DOMAIN, service)
-            hass.data.pop(DOMAIN, None)
-
+        async_hide_panel(hass)
     return unload_ok
 
 
@@ -1018,3 +915,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) 
         await runtime.library.async_remove()
     else:
         await FrameLibrary(hass, EinkCanvasApiClient(hass, entry.data[CONF_HOST]), entry.entry_id).async_remove()
+    await Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry.entry_id}").async_remove()
+    if not any(other.entry_id != entry.entry_id for other in hass.config_entries.async_entries(DOMAIN)):
+        ir.async_delete_issue(hass, DOMAIN, "bluetooth_missing")

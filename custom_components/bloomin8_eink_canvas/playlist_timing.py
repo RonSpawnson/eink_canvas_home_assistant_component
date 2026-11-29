@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from datetime import time
 
 
-def position_at(playlist: dict, index: int, deadline: int, now: int) -> tuple[int, int] | None:
+def position_at(playlist: dict[str, Any], index: int, deadline: int, now: int) -> tuple[int, int] | None:
     """Return the current item and its next deadline, including after time offline."""
     items = playlist.get("list", [])
     if not 0 <= index < len(items) or not all(isinstance(row, dict) and row.get("name") for row in items):
