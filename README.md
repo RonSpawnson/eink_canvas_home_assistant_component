@@ -67,9 +67,7 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
 
 **Canvas not responding?**
 
-  * Is the IP address correct? Did it change?
   * Are HA and the canvas on the same network? No VLAN weirdness?
-  * Try **Wake** on the frame’s device page.
 
 **Image upload failed?**
 
