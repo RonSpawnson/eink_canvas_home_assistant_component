@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
 from PIL import Image
 import voluptuous as vol
 
@@ -182,6 +184,61 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         wake.assert_awaited_once_with(hass, mac, on_connected=None)
         self.assertEqual(ping.await_count, 3)
 
+    async def test_play_resolved_local_file_and_downloaded_photo(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "photo.png"
+        Image.new("RGB", (80, 100), "green").save(path)
+        photos = []
+        downloads = []
+
+        async def download(request):
+            downloads.append(request.path)
+            response = web.StreamResponse(headers={"Content-Type": "image/png"})
+            await response.prepare(request)
+            await response.write(path.read_bytes())
+            return response
+
+        async def upload(request):
+            self.assertEqual(request.query["show_now"], "1")
+            form = await request.post()
+            with Image.open(form["image"].file) as image:
+                photos.append((image.format, image.size))
+            response = web.StreamResponse()
+            response.enable_chunked_encoding()
+            await response.prepare(request)
+            await response.write(b'{"status":100,"path":"/gallerys/default/"}')
+            return response
+
+        app = web.Application()
+        app.router.add_get("/immich/photo", download)
+        app.router.add_post("/upload", upload)
+        server = await self.enterAsyncContext(TestServer(app))
+        session = await self.enterAsyncContext(ClientSession())
+        hass = Mock(async_add_executor_job=AsyncMock(side_effect=asyncio.to_thread))
+        with patch.object(api_client, "async_get_clientsession", return_value=session):
+            client = api_client.EinkCanvasApiClient(hass, f"{server.host}:{server.port}")
+        entry = Mock(options={})
+        entry.runtime_data.api_client = client
+        entry.runtime_data.coordinator = AsyncMock()
+        entry.runtime_data.library.async_upload_image = client.upload_image
+        player = EinkDisplayMediaPlayer(Mock(), hass, entry, "Frame")
+        player._screen_width, player._screen_height = 480, 800
+        remote = str(server.make_url("/immich/photo"))
+        for local in (path, None):
+            with (
+                patch.object(integration.media_source, "async_get_media_image", return_value=None),
+                patch.object(integration.media_source, "async_resolve_media",
+                             return_value=SimpleNamespace(path=local, url="/immich/photo")),
+                patch("custom_components.bloomin8_eink_canvas.media_player.async_process_play_media_url",
+                      return_value=remote) as sign,
+                patch("custom_components.bloomin8_eink_canvas.media_player.async_get_clientsession",
+                      return_value=session),
+                patch.object(client, "async_ensure_awake", return_value=True),
+            ):
+                await player.async_play_media("image/png", "media-source://immich/photo")
+                self.assertEqual(sign.called, local is None)
+        self.assertEqual(downloads, ["/immich/photo"])
+        self.assertEqual(photos, [("JPEG", (480, 800))] * 2)
+
     async def test_play_image_entity_uses_a_snapshot(self):
         entry = Mock()
         api = entry.runtime_data.api_client = AsyncMock()
@@ -202,7 +259,8 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         snapshot.assert_awaited_once_with(player.hass, media_id)
         resolve.assert_not_awaited()
         process.assert_awaited_once_with(b"snapshot")
-        api.show_image.assert_awaited_once_with("/gallerys/default/resolved.jpg")
+        self.assertEqual(entry.runtime_data.library.async_upload_image.await_args.kwargs, {"show_now": True})
+        api.show_image.assert_not_awaited()
 
     async def test_play_camera_uses_stream_when_snapshot_is_unavailable(self):
         entry = Mock()
@@ -226,7 +284,8 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         get_camera.assert_called_once_with(player.hass, "camera.front_door")
         stream.assert_awaited_once_with(camera)
         process.assert_awaited_once_with(b"keyframe")
-        api.show_image.assert_awaited_once_with("/gallerys/default/camera.jpg")
+        self.assertEqual(entry.runtime_data.library.async_upload_image.await_args.kwargs, {"show_now": True})
+        api.show_image.assert_not_awaited()
 
     async def test_browse_and_play_frame_playlist(self):
         entry = Mock()

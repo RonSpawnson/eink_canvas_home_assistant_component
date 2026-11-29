@@ -425,7 +425,10 @@ class PanelImageUploadView(HomeAssistantView):
         except (OSError, ValueError) as err:
             raise web.HTTPBadRequest(text="Could not read this image file.") from err
         library = _library(runtime)
-        path = await library.async_upload_image(jpeg, _sanitize_filename(image.filename), gallery)
+        try:
+            path = await library.async_upload_image(jpeg, _sanitize_filename(image.filename), gallery)
+        except HomeAssistantError as err:
+            raise web.HTTPBadGateway(text=str(err)) from err
         if not path:
             raise web.HTTPBadGateway(text="The frame could not upload the image.")
         return self.json(_image(path, _media_player(hass, entry_id), library))

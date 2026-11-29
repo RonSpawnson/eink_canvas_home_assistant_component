@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from contextlib import suppress
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -274,36 +274,28 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
             # Process image for e-ink display
             processed_image_data = await self._process_image(image_data)
-            if not processed_image_data:
-                _LOGGER.error("Failed to process image")
-                raise HomeAssistantError("Failed to process image")
 
             # Generate filename and upload
             filename = f"ha_{int(time.time() * 1000)}.jpg"
             gallery = "default"
-            uploaded_path = await runtime_data.library.async_upload_image(processed_image_data, filename, gallery)
+            uploaded_path = await runtime_data.library.async_upload_image(
+                processed_image_data, filename, gallery, show_now=True,
+            )
             if not uploaded_path:
                 _LOGGER.error(f"Upload failed: {filename}")
                 raise HomeAssistantError(f"Upload failed: {filename}")
 
-            _LOGGER.debug(f"Successfully uploaded image: {uploaded_path}")
-
-            if not await api_client.show_image(uploaded_path):
-                raise HomeAssistantError("The frame accepted the upload but could not display the image")
-            _LOGGER.debug("Successfully displayed uploaded image: %s", uploaded_path)
-
-            # Refresh device info
-            await runtime_data.coordinator.async_refresh_frame()
+            _LOGGER.debug("Frame accepted image for display: %s", uploaded_path)
+            await runtime_data.coordinator.async_request_refresh()
 
         except Exception as err:
-            _LOGGER.error(f"Error playing media: {str(err)}")
             _LOGGER.exception("Error playing media: %s", err)
             if isinstance(err, HomeAssistantError):
                 raise
             raise HomeAssistantError(f"Error playing media: {err}") from err
 
-    async def _load_image_data(self, media_id: str) -> bytes | None:
-        """Load image data from file or URL."""
+    async def _load_image_data(self, media_id: str) -> bytes | Path | None:
+        """Resolve a local file or read an image from a snapshot or URL."""
         if media_source.is_media_source_id(media_id):
             try:
                 snapshot = await media_source.async_get_media_image(self.hass, media_id)
@@ -331,7 +323,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                 return snapshot.content
             item = await media_source.async_resolve_media(self.hass, media_id, self.entity_id)
             if item.path is not None:
-                return await self.hass.async_add_executor_job(item.path.read_bytes)
+                return item.path
             media_id = async_process_play_media_url(self.hass, item.url)
 
         # Handle URL
@@ -343,56 +335,24 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                     return None
                 return await response.read()
 
-        # Handle local file
-        if not await self.hass.async_add_executor_job(os.path.exists, media_id):
-            _LOGGER.error("File does not exist: %s", media_id)
-            return None
+        return Path(media_id)
 
-        def read_file():
-            with open(media_id, "rb") as f:
-                return f.read()
+    async def _process_image(self, source: bytes | Path) -> bytes:
+        def prepare() -> bytes:
+            from PIL import Image, ImageOps
 
-        return await self.hass.async_add_executor_job(read_file)
+            with Image.open(source if isinstance(source, Path) else BytesIO(source)) as image:
+                image = self._convert_to_rgb(ImageOps.exif_transpose(image))
+                options = self._config_entry.options
+                framed = self._process_with_orientation(
+                    image,
+                    options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION),
+                    options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE),
+                    options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR),
+                )
+                return _encode_upload_jpeg(framed)
 
-    async def _process_image(self, image_data: bytes) -> bytes | None:
-        """Process image for e-ink display with orientation and fill mode support."""
-        try:
-            # Lazy import: Pillow can be heavy and may trigger HA's
-            # "blocking import_module" detector during platform setup.
-            from PIL import Image  # noqa: PLC0415
-
-            image = Image.open(BytesIO(image_data))
-            _LOGGER.debug("Processing image: %s, size: %s", image.format, image.size)
-
-            # Get configuration
-            orientation = self._config_entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
-            fill_mode = self._config_entry.options.get(CONF_FILL_MODE, DEFAULT_FILL_MODE)
-            contain_color = self._config_entry.options.get(CONF_CONTAIN_COLOR, DEFAULT_CONTAIN_COLOR)
-
-            _LOGGER.debug(
-                "Image processing config - orientation: %s, fill_mode: %s, contain_color: %s",
-                orientation, fill_mode, contain_color
-            )
-
-            # Convert to RGB if needed
-            image = await self.hass.async_add_executor_job(
-                self._convert_to_rgb, image
-            )
-
-            # Process image with orientation and fill mode
-            image = await self.hass.async_add_executor_job(
-                self._process_with_orientation,
-                image,
-                orientation,
-                fill_mode,
-                contain_color
-            )
-
-            return await self.hass.async_add_executor_job(_encode_upload_jpeg, image)
-
-        except Exception as err:
-            _LOGGER.exception("Error processing image: %s", err)
-            return None
+        return await self.hass.async_add_executor_job(prepare)
 
     def _convert_to_rgb(self, image: Any) -> Any:
         """Convert image to RGB format."""

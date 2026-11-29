@@ -19,6 +19,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 import async_timeout
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .ble_wake import async_ble_wake
@@ -962,9 +963,8 @@ class EinkCanvasApiClient:
             try:
                 await self.async_ensure_awake()
 
-                # If we've already detected broken HTTP responses from the device,
-                # skip aiohttp and go straight to the lenient implementation.
-                if self._upload_requires_lenient_http:
+                # Reposting after a malformed response can trigger a second display refresh.
+                if show_now or self._upload_requires_lenient_http:
                     uploaded_path = await self._upload_image_lenient_http(
                         image_data=image_data,
                         filename=filename,
@@ -1015,8 +1015,7 @@ class EinkCanvasApiClient:
                                 return image_path
 
                         response_text = await response.text()
-                        _LOGGER.error("Upload failed: %s - %s", response.status, response_text)
-                        return None
+                        raise HomeAssistantError(f"Frame rejected the upload (HTTP {response.status}): {response_text[:500]}")
 
             except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as err:
                 # Some device firmware versions respond with invalid HTTP headers
@@ -1040,6 +1039,8 @@ class EinkCanvasApiClient:
                         if uploaded_path:
                             _LOGGER.debug("Lenient upload succeeded: %s", uploaded_path)
                             return uploaded_path
+                    except HomeAssistantError:
+                        raise
                     except Exception as fallback_err:
                         _LOGGER.error("Lenient upload fallback failed: %s", fallback_err)
 
@@ -1051,8 +1052,12 @@ class EinkCanvasApiClient:
                     )
                     await asyncio.sleep(wait_time)
                 else:
-                    _LOGGER.error("Upload failed after %d attempts: %s", max_retries, err)
-                    return None
+                    reason = str(err) or type(err).__name__
+                    raise HomeAssistantError(
+                        f"Could not confirm the frame upload after {max_retries} attempts: {reason}"
+                    ) from err
+            except HomeAssistantError:
+                raise
             except Exception as err:
                 _LOGGER.exception("Unexpected upload error: %s", err)
                 return None
@@ -1100,24 +1105,14 @@ class EinkCanvasApiClient:
         - Supports Content-Length and basic chunked decoding.
         """
 
-        async def _read_until_delim(delim: bytes) -> bytes:
-            buf = bytearray()
-            while True:
-                chunk = await asyncio.wait_for(reader.read(1024), timeout=timeout)
-                if not chunk:
-                    break
-                buf += chunk
-                if delim in buf:
-                    break
-                if len(buf) > header_limit:
-                    raise ConnectionError("HTTP header too large")
-            return bytes(buf)
-
-        raw = await _read_until_delim(b"\r\n\r\n")
-        if b"\r\n\r\n" not in raw:
-            raise ConnectionError("Incomplete HTTP response headers")
-
-        header_part, rest = raw.split(b"\r\n\r\n", 1)
+        try:
+            header_part = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=timeout)
+        except asyncio.LimitOverrunError as err:
+            raise ConnectionError("HTTP header too large") from err
+        except asyncio.IncompleteReadError as err:
+            raise ConnectionError("Incomplete HTTP response headers") from err
+        if len(header_part) > header_limit:
+            raise ConnectionError("HTTP header too large")
         header_lines = header_part.split(b"\r\n")
         if not header_lines:
             raise ConnectionError("Empty HTTP response")
@@ -1139,7 +1134,7 @@ class EinkCanvasApiClient:
             val = v.decode("iso-8859-1").strip()
             headers.setdefault(key, val)
 
-        body = bytearray(rest)
+        body = bytearray()
 
         te = headers.get("transfer-encoding", "").lower()
         if "chunked" in te:
@@ -1170,10 +1165,9 @@ class EinkCanvasApiClient:
             except ValueError:
                 total = None
             if total is not None:
-                missing = total - len(body)
-                if missing > 0:
-                    body += await asyncio.wait_for(reader.readexactly(missing), timeout=timeout)
-                return status, headers, bytes(body[:total])
+                if total < 0:
+                    raise ConnectionError("Invalid HTTP content length")
+                return status, headers, await asyncio.wait_for(reader.readexactly(total), timeout=timeout)
 
         # No length known: read until EOF
         while True:
@@ -1243,8 +1237,8 @@ class EinkCanvasApiClient:
                 pass
 
         if status != 200:
-            _LOGGER.error("Lenient upload failed: HTTP %s, body=%s", status, resp_body[:500])
-            return None
+            detail = resp_body[:500].decode("utf-8", errors="replace")
+            raise HomeAssistantError(f"Frame rejected the upload (HTTP {status}): {detail}")
 
         # Device returns JSON-ish body (sometimes with wrong content-type).
         try:

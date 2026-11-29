@@ -99,6 +99,8 @@ Select a camera in the media browser to display a still image. If Home Assistant
 
 ### Images
 
+Playing a photo from Home Assistant Media uploads the prepared JPEG and requests display in the same operation.
+
 Home Assistant lowers JPEG quality when needed to fit the frame's 4 MiB upload limit. It preserves the selected crop and dimensions.
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
