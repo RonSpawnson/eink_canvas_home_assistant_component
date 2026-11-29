@@ -880,21 +880,33 @@ def _register_services(hass: HomeAssistant) -> None:
         try:
             normalized = "".join(str(dithered_b64).split())
             raw = base64.b64decode(normalized, validate=True)
-        except Exception:
-            _LOGGER.error("Invalid base64 in dithered_image_data")
-            return
+            if not raw:
+                raise ValueError("Empty image data")
+        except (ValueError, binascii.Error) as err:
+            raise ServiceValidationError("Invalid base64 in dithered_image_data.") from err
 
+        failures: list[str] = []
         for entry in entries:
             runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.upload_dithered_image_data(raw, filename)
-            if success:
-                _LOGGER.debug(f"Uploaded dithered image data: {filename}")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                _LOGGER.error(f"Dithered image data upload failed: {filename}")
+            try:
+                success = await runtime_data.api_client.upload_dithered_image_data(raw, filename)
+                if not success:
+                    raise HomeAssistantError("Dithered image data upload failed.")
+            except HomeAssistantError as err:
+                failures.append(str(err))
+                continue
+
+            _LOGGER.debug("Frame accepted dithered image data: %s", filename)
+            try:
+                await runtime_data.coordinator.async_request_refresh()
+            except Exception:
+                _LOGGER.debug("Post-action refresh failed (device may be asleep)")
+
+        if failures:
+            raise HomeAssistantError(
+                f"Dithered image upload failed for {len(failures)} of {len(entries)} frames: "
+                + "; ".join(failures)
+            )
 
     async def handle_delete_image(call: ServiceCall) -> None:
         """Delete an image from a gallery."""

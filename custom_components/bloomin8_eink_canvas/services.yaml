@@ -159,6 +159,8 @@ upload_dithered_image_data:
   description: >
     Upload pre-processed, dithered raw image data for advanced direct-to-screen rendering.
     (Advanced: you must provide compatible dithered data.)
+    Invalid base64, wake failures and unconfirmed uploads are reported as action errors.
+    HTTP acceptance does not verify physical screen refresh.
   target:
     entity:
       domain: media_player

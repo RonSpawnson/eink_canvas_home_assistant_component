@@ -1433,23 +1433,23 @@ class EinkCanvasApiClient:
         *,
         timeout: int = 60,
     ) -> bool:
-        """Upload pre-processed dithered image data via /image/dataUpload.
-
-        API docs:
-            POST /image/dataUpload
-            Query: filename (required)
-            Body (multipart): dithered_image (file)
-        """
+        """Upload raw dithered data; HTTP acceptance does not confirm screen refresh."""
         try:
-            await self.async_ensure_awake()
-            form = aiohttp.FormData()
-            form.add_field(
-                "dithered_image",
-                dithered_image_data,
-                filename=filename,
-                content_type="application/octet-stream",
-            )
+            awake = await self.async_ensure_awake()
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            raise HomeAssistantError("Could not wake the frame for dithered image upload.") from err
+        if not awake:
+            raise HomeAssistantError("The frame is asleep or unreachable.")
 
+        form = aiohttp.FormData()
+        form.add_field(
+            "dithered_image",
+            dithered_image_data,
+            filename=filename,
+            content_type="application/octet-stream",
+        )
+
+        try:
             async with async_timeout.timeout(timeout):
                 async with self._session.post(
                     f"http://{self._host}{ENDPOINT_DATA_UPLOAD}",
@@ -1458,16 +1458,17 @@ class EinkCanvasApiClient:
                 ) as response:
                     if response.status == 200:
                         return True
-                    response_text = await response.text()
-                    _LOGGER.error(
-                        "Dithered data upload failed: %s - %s",
-                        response.status,
-                        response_text,
+                    raise HomeAssistantError(
+                        f"Frame rejected the dithered image upload (HTTP {response.status})."
                     )
-                    return False
-        except Exception as err:
-            _LOGGER.error("Error in upload_dithered_image_data: %s", err)
-            return False
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                "Dithered image upload timed out; the upload outcome is unknown."
+            ) from err
+        except (aiohttp.ClientError, OSError) as err:
+            raise HomeAssistantError(
+                "Could not confirm the dithered image upload due to a connection error."
+            ) from err
 
     async def delete_image(
         self,
