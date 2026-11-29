@@ -28,7 +28,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.exceptions import HomeAssistantError
 
-from . import _encode_upload_jpeg
+from . import _encode_upload_jpeg, _portrait_resolution
 from .library import PREVIEW_MEDIA_TYPE
 
 from .const import (
@@ -151,15 +151,8 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         if device_info:
             self._attr_state = MediaPlayerState.ON
 
-            # Store screen resolution on first update
-            if self._screen_width is None and self._screen_height is None:
-                self._screen_width = device_info.get("width", 1200)
-                self._screen_height = device_info.get("height", 1600)
-                _LOGGER.info(
-                    "Detected screen resolution: %dx%d",
-                    self._screen_width,
-                    self._screen_height,
-                )
+            if self._screen_width is None or (device_info.get("width") and device_info.get("height")):
+                self._screen_width, self._screen_height = _portrait_resolution(device_info)
 
         else:
             self._attr_state = MediaPlayerState.OFF

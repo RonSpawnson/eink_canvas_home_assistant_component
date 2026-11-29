@@ -1348,7 +1348,7 @@ class EinkCanvasApiClient:
         gallery: str = "default",
         override: bool = False,
         timeout: int = 60,
-    ) -> bool:
+    ) -> list[dict[str, Any]] | None:
         """Upload multiple images in a single request via /image/uploadMulti.
 
         API docs:
@@ -1364,7 +1364,7 @@ class EinkCanvasApiClient:
         """
         if not images:
             _LOGGER.warning("upload_images_multi called with empty images list")
-            return False
+            return None
 
         try:
             await self.async_ensure_awake()
@@ -1387,17 +1387,24 @@ class EinkCanvasApiClient:
                     data=form,
                 ) as response:
                     if response.status == 200:
-                        return True
+                        try:
+                            result = await response.json(content_type=None)
+                        except ValueError:
+                            result = None
+                        if isinstance(result, dict) and isinstance(result.get("files"), list):
+                            return result["files"]
+                        _LOGGER.warning("The frame accepted the batch without reporting individual file paths")
+                        return []
                     response_text = await response.text()
                     _LOGGER.error(
                         "Multi upload failed: %s - %s",
                         response.status,
                         response_text,
                     )
-                    return False
+                    return None
         except Exception as err:
             _LOGGER.error("Error in upload_images_multi: %s", err)
-            return False
+            return None
 
     async def upload_dithered_image_data(
         self,

@@ -29,6 +29,54 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.on_change = Mock()
         self.cache = library.FrameLibrary(self.hass, self.api, "frame", on_change=self.on_change)
 
+    async def test_batch_upload_caches_confirmed_files_from_outgoing_bytes(self):
+        photo = BytesIO()
+        Image.new("RGB", (35, 20), "green").save(photo, "JPEG")
+        jpeg = photo.getvalue()
+        path = "/gallerys/travel/renamed.jpg"
+        files = [("one.jpg", jpeg), ("two.jpg", b"rejected")]
+        self.api.upload_images_multi.return_value = [
+            {"path": path, "size": len(jpeg), "status": "uploaded"},
+            {"path": "/gallerys/travel/two.jpg", "status": "failed"},
+        ]
+        self.assertFalse(await self.cache.async_upload_images_multi(files, gallery="travel", override=False))
+        self.api.upload_images_multi.assert_awaited_once_with(files, gallery="travel", override=False)
+        self.assertEqual(list(self.cache.galleries["travel"]), ["renamed.jpg"])
+        preview = await self.cache.async_get_preview(path)
+        with Image.open(BytesIO(preview)) as image:
+            self.assertEqual(image.size, (35, 20))
+        self.api.get_image_bytes.assert_not_awaited()
+        self.store.async_save.assert_awaited_once()
+        self.store.async_load.return_value = self.store.async_save.call_args.args[0]
+        restored = library.FrameLibrary(self.hass, self.api, "frame")
+        await restored.async_load()
+        self.assertEqual(await restored.async_get_preview(path), preview)
+
+    async def test_batch_upload_keeps_ambiguous_previews_for_sync(self):
+        path = "/gallerys/family/renamed.jpg"
+        other = "/gallerys/family/b.jpg"
+        self.api.upload_images_multi.return_value = [
+            {"path": path, "size": 3, "status": "uploaded"},
+            {"path": other, "size": 3, "status": "uploaded"},
+        ]
+        self.cache.galleries["family"] = {"renamed.jpg": {"preview": "stale"}}
+        with patch.object(self.cache, "_async_cache_preview", new_callable=AsyncMock) as preview:
+            self.assertTrue(await self.cache.async_upload_images_multi(
+                [("a.jpg", b"aaa"), ("b.jpg", b"bbb")], gallery="family", override=True,
+            ))
+        preview.assert_awaited_once_with(other, {"size": 3}, raw=b"bbb")
+        self.assertEqual(self.cache.image(path), {"size": 3})
+        self.api.get_image_bytes.assert_not_awaited()
+
+    async def test_batch_without_a_file_confirmation_leaves_cache_intact(self):
+        for response in (None, [], [{"status": "uploaded", "path": "/gallerys/../a.jpg"}]):
+            self.api.upload_images_multi.return_value = response
+            self.assertFalse(await self.cache.async_upload_images_multi(
+                [("a.jpg", b"abc")], gallery="family", override=False,
+            ))
+        self.store.async_save.assert_not_awaited()
+        self.assertEqual(self.cache.galleries, {})
+
     def setup_keepalive(self, idle, last_reset):
         with patch("custom_components.bloomin8_eink_canvas.api_client.async_get_clientsession"):
             client = EinkCanvasApiClient(self.hass, "frame")

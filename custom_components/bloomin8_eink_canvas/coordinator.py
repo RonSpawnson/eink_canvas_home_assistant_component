@@ -223,13 +223,38 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
 
     async def async_put_playlist(self, playlist: dict[str, Any]) -> bool:
         async with self._playlist_lock:
-            if not await self._api.put_playlist(playlist):
+            return await self._async_write_playlist(playlist)
+
+    async def _async_write_playlist(self, playlist: dict[str, Any]) -> bool:
+        if not await self._api.put_playlist(playlist):
+            return False
+        name = playlist["name"]
+        if self._playlists is not None:
+            self._playlists[name] = {"name": name}
+        self._playlist_details[name] = playlist
+        self._store.async_delay_save(self._cache_contents, 1)
+        return True
+
+    async def async_add_photo_to_playlist(self, name: str, path: str, at: str | None) -> bool:
+        async with self._playlist_lock:
+            playlist = self.cached_playlist(name)
+            if playlist is None:
+                raise HomeAssistantError("Refresh the library to load this playlist.")
+            items = playlist["list"]
+            if not all(isinstance(item, dict) for item in items):
+                raise HomeAssistantError("The frame reported an invalid playlist.")
+            if any(item.get("name") == path for item in items):
                 return False
-            name = playlist["name"]
-            if self._playlists is not None:
-                self._playlists[name] = {"name": name}
-            self._playlist_details[name] = playlist
-            self._store.async_delay_save(self._cache_contents, 1)
+            if playlist.get("type", "duration") == "time":
+                if not at:
+                    raise HomeAssistantError("Choose a time for this photo.")
+                item = {"name": path, "time": at}
+            else:
+                durations = {row.get("duration") for row in items}
+                duration = durations.pop() if len(durations) == 1 else None
+                item = {"name": path, "duration": duration if isinstance(duration, int) else 3 * 3600}
+            if not await self._async_write_playlist({**playlist, "name": name, "list": [*items, item]}):
+                raise HomeAssistantError("The frame could not save the playlist.")
             return True
 
     async def async_play_from_photo(self, name: str, index: int, path: str) -> None:

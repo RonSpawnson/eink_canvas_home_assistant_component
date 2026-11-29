@@ -408,11 +408,13 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         api.async_ensure_awake.assert_not_awaited()
         coordinator.async_refresh_playlists.assert_awaited_once_with()
 
-    def test_large_panel_upload_resolution(self):
-        for dimensions in ((2160, 3060), (3060, 2160)):
-            self.assertEqual(integration._snap_to_supported_sizes(*dimensions), (2160, 3060))
-        self.assertEqual(integration._snap_to_supported_sizes(800, 480), (480, 800))
-        self.assertEqual(integration._snap_to_supported_sizes(0, 0), (1200, 1600))
+    def test_upload_resolution_uses_the_frame_dimensions(self):
+        for width, height in ((480, 800), (1200, 1600), (2160, 3060), (600, 1024)):
+            for w, h in ((width, height), (height, width)):
+                with self.subTest(width=w, height=h):
+                    self.assertEqual(integration._portrait_resolution({"width": w, "height": h}), (width, height))
+        for info in (None, {}, {"width": 480}, {"width": 0, "height": 800}):
+            self.assertEqual(integration._portrait_resolution(info), (1200, 1600))
 
     async def test_dashboard_and_browse_artwork_read_saved_previews(self):
         api = AsyncMock()

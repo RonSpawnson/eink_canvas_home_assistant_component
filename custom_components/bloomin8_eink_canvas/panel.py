@@ -17,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.hass_dict import HassKey
 
-from . import RuntimeData, _sanitize_filename, _snap_to_supported_sizes, _to_jpeg_bytes
+from . import RuntimeData, _sanitize_filename, _portrait_resolution, _to_jpeg_bytes
 from .const import (
     CONF_CONTAIN_COLOR,
     CONF_FILL_MODE,
@@ -120,8 +120,7 @@ def _library(runtime: RuntimeData) -> FrameLibrary:
 
 
 def _frame_resolution(runtime: RuntimeData) -> tuple[int, int]:
-    device = runtime.coordinator.data or {}
-    return _snap_to_supported_sizes(device.get("width") or 1200, device.get("height") or 1600)
+    return _portrait_resolution(runtime.coordinator.data)
 
 
 def _image(path: str, player: MediaPlayerEntity | None, library: FrameLibrary) -> dict:
@@ -218,6 +217,7 @@ async def _ws_galleries(
         vol.Required("type"): f"{DOMAIN}/playlists",
         **_ENTRY,
         vol.Optional("name"): _NAME,
+        vol.Optional("photo"): _IMAGE_PATH,
     }
 )
 @websocket_api.async_response
@@ -234,6 +234,13 @@ async def _ws_playlists(
         for summary in coordinator.cached_playlists():
             thumbnails = []
             details = coordinator.cached_playlist(summary["name"]) or {}
+            if "photo" in msg:
+                if details:
+                    playlists.append({
+                        "name": summary["name"], "type": details.get("type", "duration"),
+                        "included": any(isinstance(item, dict) and item.get("name") == msg["photo"] for item in details["list"]),
+                    })
+                continue
             durations = [
                 item["duration"] for item in details.get("list", [])
                 if isinstance(item, dict) and isinstance(item.get("duration"), int) and item["duration"] >= 0
@@ -333,6 +340,12 @@ async def _ws_preview(
                 vol.Required("operation"): vol.In(("show_playlist", "delete_playlist")),
                 vol.Required("name"): _NAME,
             },
+            {
+                vol.Required("operation"): "add_photo_to_playlist",
+                vol.Required("name"): _NAME,
+                vol.Required("path"): _IMAGE_PATH,
+                vol.Optional("time"): vol.All(str, vol.Match(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")),
+            },
             {vol.Required("operation"): "save_playlist", vol.Required("playlist"): _PLAYLIST},
             {
                 vol.Required("operation"): "play_from_photo",
@@ -366,6 +379,10 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             return
         case "show_image":
             success = await api.show_image(update["path"])
+        case "add_photo_to_playlist":
+            added = await runtime.coordinator.async_add_photo_to_playlist(update["name"], update["path"], update.get("time"))
+            connection.send_result(msg["id"], {"added": added})
+            return
         case "save_playlist":
             success = await runtime.coordinator.async_put_playlist(update["playlist"])
         case "delete_playlist":

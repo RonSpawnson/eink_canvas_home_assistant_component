@@ -2,6 +2,8 @@ from datetime import UTC, datetime
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
+from homeassistant.exceptions import HomeAssistantError
+
 from custom_components.bloomin8_eink_canvas import coordinator as module
 from custom_components.bloomin8_eink_canvas.api_client import EinkCanvasApiClient
 
@@ -153,6 +155,35 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         self.assertEqual(await coord.async_list_playlists(use_cache=True), [])
         api.get_playlists.assert_awaited_once_with(wake=True)
         api.get_playlist.assert_not_awaited()
+
+    async def test_append_photo_preserves_playlist_and_skips_duplicates(self):
+        coord = self._coordinator()
+        existing = {"name": "/gallerys/a/one.jpg", "duration": 7200}
+        original = {"name": "Travel", "type": "duration", "list": [existing]}
+        coord._playlist_details["Travel"] = original
+        path = "/gallerys/b/two.jpg"
+        coord._api.put_playlist.return_value = True
+        self.assertTrue(await coord.async_add_photo_to_playlist("Travel", path, None))
+        updated = {**original, "list": [existing, {"name": path, "duration": 7200}]}
+        self.assertEqual(coord.cached_playlist("Travel"), updated)
+        self.assertFalse(await coord.async_add_photo_to_playlist("Travel", path, None))
+        coord._api.put_playlist.assert_awaited_once_with(updated)
+        coord._api.get_playlist.assert_not_called()
+        self.assertEqual(original["list"], [existing])
+
+    async def test_append_to_timed_playlist_only_updates_cache_on_success(self):
+        coord = self._coordinator()
+        original = {"name": "Daily", "type": "time", "time_offset": 3600, "list": []}
+        coord._playlist_details["Daily"] = original
+        path = "/gallerys/b/two.jpg"
+        coord._api.put_playlist.return_value = False
+        with self.assertRaisesRegex(HomeAssistantError, "Choose a time"):
+            await coord.async_add_photo_to_playlist("Daily", path, None)
+        coord._api.put_playlist.assert_not_called()
+        with self.assertRaisesRegex(HomeAssistantError, "could not save"):
+            await coord.async_add_photo_to_playlist("Daily", path, "12:30:00")
+        coord._api.put_playlist.assert_awaited_once_with({**original, "list": [{"name": path, "time": "12:30:00"}]})
+        self.assertEqual(coord.cached_playlist("Daily"), original)
 
     async def test_failed_playlist_list_is_distinct_from_an_empty_frame(self):
         api = object.__new__(EinkCanvasApiClient)

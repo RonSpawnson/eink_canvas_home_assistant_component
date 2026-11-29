@@ -293,6 +293,40 @@ class FrameLibrary:
                     _LOGGER.warning("Could not save the library after uploading %s", path)
             return path
 
+    async def async_upload_images_multi(
+        self, images: list[tuple[str, bytes]], *, gallery: str, override: bool,
+    ) -> bool:
+        async with self._lock:
+            results = await self._api.upload_images_multi(images, gallery=gallery, override=override)
+            if results is None:
+                return False
+            confirmed = 0
+            for result in results:
+                if not isinstance(result, dict) or result.get("status") != "uploaded":
+                    continue
+                path = result.get("path")
+                parts = path.split("/") if isinstance(path, str) else []
+                if len(parts) != 4 or parts[:2] != ["", "gallerys"] or not all(map(is_path_segment, parts[2:])):
+                    continue
+                folder, filename = parts[2:]
+                size = result.get("size")
+                size = size if isinstance(size, int) and size > 0 else None
+                entry = self.galleries.setdefault(folder, {})[filename] = {"size": size}
+                # Some frames rename files. Only associate bytes when the response identifies one input.
+                candidates = [(name, raw) for name, raw in images if size is None or len(raw) == size]
+                matches = [raw for name, raw in candidates if name == filename]
+                if len(matches) == 1:
+                    await self._async_cache_preview(path, entry, raw=matches[0])
+                elif size is not None and len(candidates) == 1:
+                    await self._async_cache_preview(path, entry, raw=candidates[0][1])
+                confirmed += 1
+            if confirmed:
+                try:
+                    await self._async_save()
+                except OSError:
+                    _LOGGER.warning("Could not save the library after batch upload to %s", gallery)
+            return confirmed == len(images)
+
     async def async_remove(self) -> None:
         async with self._lock:
             await self._store.async_remove()

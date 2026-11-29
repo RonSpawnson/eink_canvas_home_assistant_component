@@ -566,16 +566,15 @@ def _process_with_orientation(
     return processed
 
 
-def _snap_to_supported_sizes(width: int, height: int) -> tuple[int, int]:
-    """Snap (width,height) to known panel sizes."""
-    w = int(width or 0)
-    h = int(height or 0)
-    if w <= 0 or h <= 0:
-        return 1200, 1600
-    if sorted((w, h)) == [2160, 3060]:
-        return 2160, 3060
-    if max(w, h) <= 900:
-        return 480, 800
+def _portrait_resolution(device_info: dict | None) -> tuple[int, int]:
+    """Use physical dimensions in portrait order before applying the configured rotation."""
+    info = device_info or {}
+    try:
+        width, height = int(info["width"]), int(info["height"])
+        if width > 0 and height > 0 and (Image.MAX_IMAGE_PIXELS is None or width * height <= Image.MAX_IMAGE_PIXELS):
+            return min(width, height), max(width, height)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
     return 1200, 1600
 
 
@@ -590,11 +589,7 @@ async def _get_screen_resolution(
     if not device_info:
         device_info = await runtime_data.coordinator.async_refresh_frame()
 
-    if device_info:
-        width = int(device_info.get("width", 1200) or 1200)
-        height = int(device_info.get("height", 1600) or 1600)
-        return _snap_to_supported_sizes(width, height)
-    return _snap_to_supported_sizes(1200, 1600)
+    return _portrait_resolution(device_info)
 
 # The frame limits the complete multipart upload to 4 MiB. Leave room for its headers.
 _MAX_UPLOAD_JPEG_BYTES = 4 * 1024 * 1024 - 1024
@@ -821,15 +816,15 @@ def _register_services(hass: HomeAssistant) -> None:
                 _LOGGER.error("upload_images_multi: no valid images to upload")
                 continue
 
-            success = await runtime_data.api_client.upload_images_multi(prepared, gallery=gallery, override=override)
+            success = await runtime_data.library.async_upload_images_multi(prepared, gallery=gallery, override=override)
             if success:
-                _LOGGER.debug(f"Uploaded {len(prepared)} images via uploadMulti to gallery '{gallery}' (skipped={skipped})")
+                _LOGGER.debug(f"Submitted {len(prepared)} images via uploadMulti to gallery '{gallery}' (skipped={skipped})")
                 try:
                     await runtime_data.coordinator.async_request_refresh()
                 except Exception:
                     _LOGGER.debug("Post-action refresh failed (device may be asleep)")
             else:
-                _LOGGER.error(f"upload_images_multi failed for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})")
+                _LOGGER.error(f"The frame did not confirm every file in the batch for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})")
 
     async def handle_upload_image_data(call: ServiceCall) -> None:
         """Upload an image provided as base64-encoded bytes."""

@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Playlists
+- Add a photo to a local playlist from its Library or playlist preview. Time-of-day playlists ask when to show it.
+
 ### Battery optimizations
 - The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Green checks mark the minimum idle timeout, single-photo playback, or an active playlist with at least one hour per photo. Sync sends a keep-alive near the idle deadline.
 
@@ -42,7 +45,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
-- Choose **Add pre-dithered file…** in the Library menu for instructions before selecting a file. Manual library refresh asks for confirmation because it can wake the frame.
+- Use the selected frame’s reported resolution when preparing photos for upload.
+- Batch uploads now save Library entries and generate previews from the submitted photos when the frame confirms the stored paths.
+- Choose **Show pre-dithered file…** in the Library menu for instructions before selecting a file. Manual library refresh asks for confirmation because it can wake the frame.
 - Preview, crop, and upload the still image from HEIC files and Live Photos in the Library.
 - Report unreadable selections in Add photo and clear upload errors when the dialog closes.
 - Retry the local photo preview if the browser cannot open its temporary file URL.

@@ -7,6 +7,7 @@ This file is guidance for coding agents (and humans) working on this repository.
 - This repository contains a **Home Assistant custom integration** for **BLOOMIN8 E‑Ink Canvas**.
 - Integration domain: `bloomin8_eink_canvas` (see `custom_components/bloomin8_eink_canvas/manifest.json`).
 - Primary code lives in `custom_components/bloomin8_eink_canvas/`.
+- Support every BLOOMIN8 frame size. Use the selected frame’s reported resolution. Match model-specific features to the hardware they support.
 - The device is reached via **local IP** (config flow uses `CONF_HOST`).
 
 ## Golden rules for making changes

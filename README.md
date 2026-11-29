@@ -32,10 +32,10 @@ See the [firmware requests](docs/firmware-requests.md) for proposed changes to t
 | Area | What changes for users |
 | --- | --- |
 | Setup and options | Choose a nearby frame, configure its Wi-Fi over Bluetooth, and turn off its wake and sleep sounds. During Wi-Fi setup, Home Assistant can download the default ripple effect for the screen model. Adjust image orientation, fill, and background color in the integration options. |
-| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. **Now showing** updates when the frame reports its final photo. |
+| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. From any photo preview, choose **Add to playlist** to append it to a local playlist. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. **Now showing** updates when the frame reports its final photo. |
 | Media browser | Browse frame galleries and local playlists, play an entire playlist or a single photo, and send a still from a Home Assistant camera or image entity. |
 | Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. Confirm **Refresh library** to wake the frame if needed. The sync checks for external changes and reuses previews already saved. |
-| Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant fits the JPEG to the frame’s upload limit and supports the 28.5-inch screen at 2160 × 3060. |
+| Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant uses the resolution reported by the selected frame and fits the JPEG to its upload limit. |
 | Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. [Related PR #31][pr31] |
 | Bluetooth wake and presence | **Wake** keeps an online frame awake or wakes it over Bluetooth and waits for Wi-Fi. The Connectivity sensor can use Bluetooth sightings, including from a proxy added after IP setup. [Related PR #30][pr30] |
 | Power saving | Open **Battery optimizations** from the Library menu to shorten the idle timeout or review playlists with frequent photo changes. Green checks mark a short idle timeout, a single photo, or an active playlist with long intervals. A long sync extends the wake time shortly before the idle timer expires. Entities share one set of readings. Home Assistant shows cached readings at startup, checks Wi-Fi in the background, and refreshes after display actions and scheduled image pulls. |
@@ -62,13 +62,9 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
-  * `bloomin8_eink_canvas.upload_images_multi`: Batch upload multiple images in one request.
-  * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload raw image data already dithered for the frame.
+  * `bloomin8_eink_canvas.upload_images_multi`: Upload several photos in one request. Home Assistant caches the gallery entries confirmed by the frame and builds thumbnails from the submitted images.
+  * `bloomin8_eink_canvas.upload_dithered_image_data`: Show raw image data prepared for the frame. [BLOOMIN8 file format reference](https://bloomin8.readme.io/reference/post_image-dataupload).
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
-
-### Pre-dithered files
-
-Open the Library’s **⋯** menu and select **Add pre-dithered file…**. Use a raw pixel file prepared for your frame’s resolution and e-ink color format. Select **Choose file…**, review the filename, then select **Upload to canvas** to display it immediately. For JPEG, PNG, or HEIC photos, use the Library’s **Add file** button.
 
 ## Troubleshooting (When Things Go Wrong)
 

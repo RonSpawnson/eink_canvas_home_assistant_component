@@ -115,6 +115,28 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.library.image.call_count, 8)
         self.assertEqual(self.api.mock_calls, [])
 
+    async def test_playlist_picker_uses_cached_membership_and_appends_at_selected_time(self):
+        path = "/gallerys/travel/sunrise.jpg"
+        self.coordinator.cached_playlists.return_value = [{"name": "Travel"}, {"name": "Morning"}]
+        self.coordinator.cached_playlist.side_effect = [{"list": [{"name": path}]}, {"type": "time", "list": []}]
+        with patch.object(panel, "_media_player", return_value=None):
+            await unwrap(panel._ws_playlists)(
+                self.hass, self.connection, {"id": 1, "entry_id": "one", "photo": path},
+            )
+        self.connection.send_result.assert_called_once_with(1, [
+            {"name": "Travel", "type": "duration", "included": True},
+            {"name": "Morning", "type": "time", "included": False},
+        ])
+        self.assertFalse(self.api.mock_calls)
+        self.coordinator.async_add_photo_to_playlist = AsyncMock(return_value=True)
+        await unwrap(panel._ws_update)(self.hass, self.connection, {
+            "id": 2, "entry_id": "one", "update": {
+                "operation": "add_photo_to_playlist", "name": "Morning", "path": path, "time": "08:00:00",
+            },
+        })
+        self.coordinator.async_add_photo_to_playlist.assert_awaited_once_with("Morning", path, "08:00:00")
+        self.connection.send_result.assert_called_with(2, {"added": True})
+
     async def test_preview_retry_returns_the_refreshed_thumbnail(self):
         path = "/gallerys/travel/photo.jpg"
         self.library.async_refresh_preview = AsyncMock(return_value=True)

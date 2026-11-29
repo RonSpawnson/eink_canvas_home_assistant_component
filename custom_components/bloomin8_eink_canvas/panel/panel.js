@@ -63,6 +63,8 @@ class Bloomin8LibraryPanel extends LitElement {
     _managedGallery: { state: true },
     _libraryImages: { state: true },
     _previewImage: { state: true },
+    _playlistChoices: { state: true },
+    _playlistTarget: { state: true },
     _sendingPhoto: { state: true },
     _deletingPreview: { state: true },
     _uploadDraft: { state: true },
@@ -408,7 +410,7 @@ class Bloomin8LibraryPanel extends LitElement {
       );
       if (!response.ok) throw new Error(await response.text() || "The upload failed.");
       if (framing === "dithered") {
-        this._notice = "Pre-dithered data uploaded.";
+        this._notice = "Pre-dithered file sent to the canvas.";
         dialog.close();
         return;
       }
@@ -631,6 +633,7 @@ class Bloomin8LibraryPanel extends LitElement {
   async _showPreviewAt(index) {
     const image = this._previewPhotos?.[index];
     if (!image) return;
+    this._playlistChoices = undefined;
     this._previewIndex = index;
     this._error = "";
     this._previewImage = image;
@@ -641,7 +644,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _startPreviewSwipe(event) {
-    this._previewTouch = !this._photoBusy && event.touches.length === 1 && !event.target.closest("button")
+    this._previewTouch = !this._photoBusy && !this._playlistChoices && event.touches.length === 1 && !event.target.closest("button")
       ? event.touches[0] : undefined;
   }
 
@@ -655,6 +658,31 @@ class Bloomin8LibraryPanel extends LitElement {
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     this._photoBackdropStart = false;
     this._showPreviewAt(this._previewIndex + Math.sign(dx));
+  }
+
+  async _choosePhotoPlaylist(event) {
+    await this._run(async () => {
+      const choices = await this._call("playlists", { photo: this._previewImage.path });
+      this._playlistTarget = choices.find(({ included }) => !included)?.name ?? "";
+      this._playlistChoices = choices;
+    }, event.currentTarget);
+    await this.updateComplete;
+    const form = this.renderRoot.querySelector(".photo-playlist-picker");
+    (form?.querySelector("select:not(:disabled)") ?? form?.querySelector("button"))?.focus();
+  }
+
+  _addPreviewToPlaylist(event) {
+    event.preventDefault();
+    const name = this._playlistTarget;
+    const time = event.currentTarget.elements.time?.value;
+    this._run(async () => {
+      const result = await this._update("add_photo_to_playlist", {
+        name, path: this._previewImage.path, ...(time ? { time: time.length === 5 ? time + ":00" : time } : {}),
+      });
+      this._playlistChoices = undefined;
+      this._notice = result.added ? `Photo added to ${name}.` : `Photo is already in ${name}.`;
+      await this._loadPlaylists();
+    }, event.submitter);
   }
 
   async _sendPhoto(event, playlist) {
@@ -692,7 +720,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   get _photoBusy() {
-    return this._sendingPhoto || this._deletingPreview;
+    return this._busy || this._sendingPhoto || this._deletingPreview;
   }
 
   _closePhotoFromBackdrop(event) {
@@ -941,7 +969,7 @@ class Bloomin8LibraryPanel extends LitElement {
                       this.renderRoot.querySelector(".upload-preview")?.showModal();
                       this._syncDialogHistory();
                     });
-                  }}>Add pre-dithered file…</button>
+                  }}>Show pre-dithered file…</button>
                   <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;
                     this._refresh();
@@ -1131,6 +1159,42 @@ class Bloomin8LibraryPanel extends LitElement {
       </section>`;
   }
 
+  _renderPhotoPlaylistPicker() {
+    const target = this._playlistChoices.find(({ name }) => name === this._playlistTarget);
+    return html`
+      <form class="photo-playlist-picker" @submit=${this._addPreviewToPlaylist}>
+        ${this._playlistChoices.length ? html`
+          <div class="upload-field">
+            <label for="photo-playlist-target">Playlist</label>
+            <select id="photo-playlist-target" ?disabled=${this._busy || !target} @change=${(event) => { this._playlistTarget = event.target.value; }}>
+              ${this._playlistChoices.map(({ name, included }) => html`
+                <option .value=${name} ?disabled=${included} .selected=${name === this._playlistTarget}>
+                  ${name}${included ? " (already added)" : ""}
+                </option>`)}
+            </select>
+          </div>
+          ${target?.type === "time" ? html`<label class="upload-field">Time to show photo
+            <input type="time" name="time" required ?disabled=${this._busy}>
+          </label>` : nothing}
+          ${!target ? html`<p>This photo is already in every playlist.</p>` : nothing}
+        ` : html`<p>${this._playlists.length ? "Refresh the library to load your playlists." : "No saved playlists on this frame."}</p>`}
+        <div class="actions">
+          <button type="button" class="button" ?disabled=${this._busy} @click=${() => {
+            this._playlistChoices = undefined;
+            this._error = "";
+          }}>Cancel</button>
+          ${target ? html`<button class="button button-primary" type="submit" ?disabled=${this._busy}>Add</button>` : nothing}
+          ${!this._playlists.length ? html`<button type="button" class="button button-primary" @click=${(event) => {
+            const photo = this._previewImage;
+            event.currentTarget.closest("dialog").close();
+            this._openSection("playlists");
+            this._editPlaylist({ list: [{ ...photo, name: photo.path }] });
+            this._dirty = true;
+          }}>Create playlist</button>` : nothing}
+        </div>
+      </form>`;
+  }
+
   _renderPhotoPreview() {
     const preview = this._previewImage;
     return html`
@@ -1142,6 +1206,7 @@ class Bloomin8LibraryPanel extends LitElement {
           this._previewTouch = undefined;
           this._previewPlaylist = undefined;
           this._previewPhotos = undefined;
+          this._playlistChoices = undefined;
           this._previewImage = undefined;
           this._error = "";
         }}
@@ -1173,7 +1238,7 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._deletingPreview ? html`
           <div class="photo-delete-progress" role="status">
             <span class="spinner button-spinner" aria-hidden="true"></span>Deleting…
-          </div>` : html`<div class="photo-preview-actions">
+          </div>` : this._playlistChoices ? this._renderPhotoPlaylistPicker() : html`<div class="photo-preview-actions">
           <button type="button" class="button button-destructive" ?disabled=${this._busy}
             @click=${this._deletePreviewPhoto}>Delete photo</button>
           <div class="photo-playback-actions">
@@ -1182,6 +1247,8 @@ class Bloomin8LibraryPanel extends LitElement {
                 @click=${(event) => this._sendPhoto(event, this._previewPlaylist)}>Play from this photo</button>` : nothing}
             <button type="button" class=${this._previewPlaylist ? "button" : "button button-primary"}
               ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>Send to canvas</button>
+            <button type="button" class="button" ?disabled=${this._busy}
+              @click=${this._choosePhotoPlaylist}>Add to playlist</button>
           </div>
         </div>`}
         ${this._renderNotice()}
@@ -1211,10 +1278,10 @@ class Bloomin8LibraryPanel extends LitElement {
     return html`
       <dialog class="photo-dialog upload-preview" aria-labelledby="upload-title"
         @close=${this._closeUpload} @cancel=${(event) => { if (this._busy) event.preventDefault(); }}>
-        <h2 id="upload-title">${dithered ? "Add pre-dithered file" : "Add photo"}</h2>
-        ${dithered ? html`<p class="message">A pre-dithered file contains pixels already converted to your frame’s colors and resolution. Uploading it displays the image immediately. For a regular photo, use Add file in the Library.</p>
-          <p><a href="https://github.com/balloobbot/eink_canvas_home_assistant_component#pre-dithered-files" target="_blank" rel="noopener noreferrer">About pre-dithered files</a></p>
-          <input type="file" id="dithered-file" accept=".bin,.dat,.raw,application/octet-stream" hidden @change=${this._chooseUpload}>
+        <h2 id="upload-title">${dithered ? "Show pre-dithered file" : "Add photo"}</h2>
+        ${dithered ? html`<p class="message">A pre-dithered file contains pixels already converted to your frame’s colors and resolution. The canvas displays it immediately and stores it separately from your galleries.</p>
+          <p><a href="https://bloomin8.readme.io/reference/post_image-dataupload" target="_blank" rel="noopener noreferrer">BLOOMIN8 file format reference</a></p>
+          <input type="file" id="dithered-file" accept=".bin,.dat,.raw,.imgdata,application/octet-stream" hidden @change=${this._chooseUpload}>
           ${draft.file ? html`<p class="message">${draft.file.name}</p>` : nothing}` : html`
           ${!this._gallery ? html`
             <div class="upload-field">
@@ -1259,7 +1326,7 @@ class Bloomin8LibraryPanel extends LitElement {
           <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
           ${dithered && !draft.file ? html`
             <button type="button" class="button button-primary" @click=${() => this.renderRoot.getElementById("dithered-file").click()}>Choose file…</button>
-          ` : html`<button type="button" class="button button-primary" ?disabled=${this._busy || !draft.ready} @click=${this._upload}>${dithered ? "Upload to canvas" : "Upload photo"}</button>`}
+          ` : html`<button type="button" class="button button-primary" ?disabled=${this._busy || !draft.ready} @click=${this._upload}>${dithered ? "Show on canvas" : "Upload photo"}</button>`}
         </div>
       </dialog>`;
   }
