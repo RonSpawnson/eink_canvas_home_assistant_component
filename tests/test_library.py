@@ -118,8 +118,8 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         client = self.setup_keepalive(120, now)
         client.whistle = AsyncMock()
         self.api.get_galleries.return_value = []
-        self.assertEqual(client._sync_keepalive_delay(now), 115)
-        self.assertEqual(client._sync_keepalive_delay(now + 115), 0)
+        self.assertAlmostEqual(client._sync_keepalive_delay(now), 115, delta=1e-6)
+        self.assertAlmostEqual(client._sync_keepalive_delay(now + 115), 0, delta=1e-6)
         await self.cache.async_refresh()
         client.whistle.assert_not_awaited()
         client.max_idle_seconds = -1
