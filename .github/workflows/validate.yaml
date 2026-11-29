@@ -14,23 +14,25 @@ jobs:
   validate-hacs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: HACS Validation
         uses: hacs/action@main
         with:
           category: integration
+          # Forks use the upstream issue tracker and do not inherit repository topics.
+          ignore: ${{ github.event.repository.fork && 'issues topics' || '' }}
 
   validate-hassfest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Hassfest Validation
         uses: home-assistant/actions/hassfest@master
 
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
@@ -42,9 +44,9 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # Core publishes its Pylint plugin in the source tree.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: home-assistant/core
           ref: "2026.11.3"
