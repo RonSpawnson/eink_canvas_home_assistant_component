@@ -1,40 +1,12 @@
-# BLOOMIN8 E-Ink Canvas for Home Assistant (community fork)
-
-This is a fork of the [official BLOOMIN8 integration](https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component). We are updating the integration to follow Home Assistant development best practices and are working to contribute all of these improvements upstream.
-
-[See upstream progress](#upstream-progress) for the proposed changes and pull requests.
-
-## Getting Started
-
-For the best experience, configure a Bluetooth proxy in Home Assistant within range of the frame. When the frame is asleep, Home Assistant wakes it over Bluetooth, then connects over Wi-Fi to upload the image. If the frame is already awake, Home Assistant can upload over Wi-Fi alone.
-
-To add a proxy, buy an official [Home Assistant Connect AUX-2](https://www.home-assistant.io/connect/aux-2/) or [build your own with ESPHome](https://esphome.io/projects/?type=bluetooth).
-
-### 1. Connect the frame to Wi-Fi
-
-If a Bluetooth proxy can connect to the frame, Home Assistant tries its saved Wi-Fi network during setup. If the frame reports an empty network name in its Bluetooth connecting status, setup asks for Wi-Fi credentials immediately. If a configured frame stays unreachable, choose **Retry the connection** or **Configure Wi-Fi**. During Wi-Fi setup, choose a network found by the frame or enter its name manually. You can also set the device name. For setup by IP address alone, connect the frame to Wi-Fi with the BLOOMIN8 mobile app first.
-
-### 2. Install the integration from the Marketplace
-
 [![Open this repository in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=balloobbot&repository=eink_canvas_home_assistant_component&category=integration)
 
-1. Select the button above and confirm that you want to add this custom repository.
-2. Install **BLOOMIN8 E-Ink Canvas** from the Marketplace.
-3. Restart Home Assistant.
+# BLOOMIN8 E-Ink Canvas for Home Assistant (community fork)
 
-For manual installation, copy the `custom_components/bloomin8_eink_canvas` folder from this repository into your Home Assistant `custom_components` directory and restart Home Assistant.
+Control your BLOOMIN8 frame over your local network with this fork of the [official integration](https://github.com/ARPOBOT-BLOOMIN8/eink_canvas_home_assistant_component). The BLOOMIN8 app stores its playlists in the cloud. Home Assistant can use photos the app has saved on the frame, but it can only browse and play playlists stored on the frame itself.
 
-### 3. Add the frame to Home Assistant
+**Bluetooth setup.** Place a Home Assistant Bluetooth proxy that supports active connections within range of the frame. Install this fork with the Marketplace button above, restart Home Assistant, and add the discovered frame under **Settings → Devices & services**. Home Assistant can set up the frame’s Wi-Fi over Bluetooth and wake it when it sleeps. A frame already awake on Wi-Fi can also be added by IP address. [ESPHome Bluetooth proxies](https://esphome.io/projects/?type=bluetooth)
 
-1. Go to **Settings → Devices & services**.
-2. Select **Add integration** and search for **BLOOMIN8**.
-3. Choose a discovered frame or enter its IP address. Setup allows up to 10 seconds for a discovered frame’s local API to respond after wake.
-
-If the frame's buzzer is on, setup asks whether to turn off its wake and sleep sounds.
-
-When Home Assistant configures Wi-Fi for a new frame, it can install and select the default ripple effect from BLOOMIN8. It requests the preset for the frame's screen model. Setup can finish if the catalog or preset is unavailable.
-
------
+![Desktop BLOOMIN8 Library with a gallery filter above the photos and playlists on the right](docs/library-desktop.png)
 
 ## Upstream progress
 
@@ -51,18 +23,18 @@ When Home Assistant configures Wi-Fi for a new frame, it can install and select 
 
 ### Further changes in the fork
 
-These changes are available in this fork. We plan to propose changes that affect existing automations separately so the fixes above can land independently.
-
 | Area | What changes for users |
 | --- | --- |
-| Setup and options | Pick a nearby frame from a Bluetooth scan. Home Assistant can read its IP over Bluetooth, or you can enter the IP manually. Setup reads the frame’s name and Bluetooth address. Image orientation, fill, and background color are integration options. |
-| Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. A separate community proposal uses the config entry ID. [Related PR #31][pr31] |
-| Bluetooth wake and presence | A Home Assistant proxy can wake a sleeping frame automatically. The Connectivity sensor uses Wi-Fi contact and can use Bluetooth sightings, including from a proxy added after IP setup. Another contributor has proposed a proxy wake fix upstream. [Related PR #30][pr30] |
-| Data handling and battery life | Entities share one device snapshot. Startup shows cached readings, then checks Wi-Fi in the background. Home Assistant refreshes after display actions and checks once after a scheduled image pull. Opening a dashboard leaves a sleeping frame asleep. |
-| Device information and diagnostics | The device page shows firmware and hardware details. Free storage is a numeric measurement in MB. The media player shows the current image as its title. These changes affect templates that read the old sensors or custom attributes. |
-| Controls and actions | Use Wake (Bluetooth) to wake a frame for local network access. Refresh Info can also wake it when collecting new device information. The media player offers Next during a playlist or gallery slideshow. |
-| Media browser | Open frame galleries directly from the browser root. The built-in gallery appears as **Default gallery**. |
-| Image uploads | Choose an image from Home Assistant media or attach a file in the upload action. Automations can still supply a URL. |
+| Setup and options | Choose a nearby frame, configure its Wi-Fi over Bluetooth, and turn off its wake and sleep sounds. During Wi-Fi setup, Home Assistant can download the default ripple effect for the screen model. Adjust image orientation, fill, and background color in the integration options. |
+| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. |
+| Media browser | Browse frame galleries and local playlists, play an entire playlist or a single photo, and send a still from a Home Assistant camera or image entity. |
+| Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. **Refresh library** syncs external changes and reuses previews already saved. |
+| Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant fits the JPEG to the frame’s upload limit and supports the 28.5-inch screen at 2160 × 3060. |
+| Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. [Related PR #31][pr31] |
+| Bluetooth wake and presence | **Wake (Bluetooth)** waits for Wi-Fi so automations can contact the frame. The Connectivity sensor can use Bluetooth sightings, including from a proxy added after IP setup. [Related PR #30][pr30] |
+| Power saving | Entities share one set of readings. Home Assistant shows cached readings at startup, checks Wi-Fi in the background, and refreshes after display actions and scheduled image pulls. |
+| Device information | Find firmware and hardware details on the device page, free storage in MB under Diagnostics, and the current image in the media player’s title. |
+| Automation controls | Use the frame’s buttons for device commands, select entities for sleep and wake settings, and the media player’s **Next** action during local playlist or gallery playback. See the [changelog](CHANGELOG.md) for replacements for removed actions and sensors. |
 
 The fork also includes the light and dark integration icons contributed by Frenck in [upstream PR #28][pr28].
 
@@ -81,29 +53,11 @@ The fork also includes the light and dark integration icons contributed by Frenc
 
 A gallery stores image files. A playlist lists which images to show, in what order, and when to change them. The galleries and playlists you create with these actions are stored on the frame.
 
-The official BLOOMIN8 mobile app manages its galleries and playlists in the cloud. Home Assistant can browse image files the app has already stored on the frame. The frame’s local API lists only playlists stored on the frame.
-
 Open **Playlists** in the frame’s media browser to play a local playlist or an image from it. To use **Next** in Home Assistant, start a local playlist or gallery slideshow. You can create a local playlist from images already on the frame, then start it in the media browser or with `bloomin8_eink_canvas.show_playlist`.
-
-Home Assistant administrators can open **BLOOMIN8** in the sidebar to manage a frame. Its **Library** shows playlists and photos stored on that frame. On desktop, all playlists sit beside the photo grid. On mobile, playlists sit in one scrollable row above the photos, and **View all** opens the full-screen Playlists page. Each playlist row shows up to seven cached photos. On mobile, open a photo and swipe right for the next photo or left for the previous one in the current gallery filter or playlist. Select a playlist to manage playback and reorder images. Use **All galleries** to filter the photos or select **Manage galleries…** to rename or delete a gallery. A rename changes the display name in Home Assistant and keeps the frame's file paths. Use **Add file** to upload photos or the **Create gallery** action to create a gallery.
-
-The panel uses the shadcn/ui Neutral theme and follows Home Assistant's light or dark mode. It loads Lit, SortableJS, and the Geist font from jsDelivr. The integration communicates with the frame over the local network.
-
-The first time you open a frame in the media browser or panel, Home Assistant syncs its library if the frame is reachable. The media browser downloads previews in the background. Both views browse the saved library. **Refresh library** and **Retry preview** can wake the frame. Syncs reuse saved previews and download previews for new, changed, or missing files.
-
-Edit a playlist to drag its photos into order or select several to remove at once. Set **Hours per photo** to use the same duration throughout the playlist. The toolbar shows the selected frame's battery level when Home Assistant has a reading.
-
-The panel reads the selected file for both preview and upload. For HEIC photos and Live Photos, it loads heic-to from jsDelivr and converts the still image to JPEG in your browser. If a photo picker cannot provide the file, save it to your device and choose the saved copy. The Add photo dialog opens with **Crop to fill canvas** selected. Drag the photo into position. Pinch or use the zoom slider to adjust the crop. **Upload photo** saves the file and opens its preview. Select **Send to canvas** in the preview to display it. You can also delete the photo from the preview after confirming.
-
-Select a camera in the media browser to display a still image. If Home Assistant cannot get a snapshot, it tries to get a still from the camera stream.
 
 ### Images
 
-The Library shows a spinner on the active button while an upload or another form action runs.
-
-Playing a photo from Home Assistant Media uploads the prepared JPEG and requests display in the same operation.
-
-Home Assistant lowers JPEG quality when needed to fit the frame's 4 MiB upload limit. It preserves the selected crop and dimensions.
+Playing a photo from Home Assistant Media uploads it and requests display in the same operation. Home Assistant reduces JPEG quality when needed to fit the frame’s 4 MiB upload limit while preserving the crop and dimensions.
 
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
@@ -137,7 +91,7 @@ Home Assistant lowers JPEG quality when needed to fit the frame's 4 MiB upload l
 
 ## Power saving
 
-The media player and media browser read photo previews from Home Assistant's saved library, even while the frame sleeps. Use **Refresh library** to sync photos added outside Home Assistant. Home Assistant saves previews for photos it uploads individually.
+The first time you open the Library or the frame’s media browser, Home Assistant syncs the library if the frame is reachable. The media browser downloads previews in the background. Later visits use the saved library. **Refresh library** and **Retry preview** can wake the frame. The panel downloads its interface assets from jsDelivr. Photo storage and frame control stay on your local network.
 
 At startup, Home Assistant shows cached readings first, then checks Wi-Fi once in the background without waking the frame. Actions that change the display also refresh device info. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
 
@@ -153,7 +107,7 @@ Find **Wake (Bluetooth)** under Configuration on the device page for a frame wit
 
   * Is the IP address correct? Did it change?
   * Are HA and the canvas on the same network? No VLAN weirdness?
-  * **Pro tip:** Try waking it up with the mobile app's Bluetooth function first. This solves 90% of issues.
+  * Try **Wake (Bluetooth)** on the frame’s device page.
 
 **Image upload failed?**
 
