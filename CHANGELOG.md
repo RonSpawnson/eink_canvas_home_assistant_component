@@ -8,7 +8,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Battery optimizations
-- The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Green checks mark the minimum idle timeout and an active playlist with at least one hour per photo. Sync sends a keep-alive near the idle deadline.
+- The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Green checks mark the minimum idle timeout, single-photo playback, or an active playlist with at least one hour per photo. Sync sends a keep-alive near the idle deadline.
 
 ### Frame firmware
 - See the installed and latest listed firmware versions on the device page of a 28.5-inch AB0128.5 frame. Checking for an update leaves the frame asleep.

@@ -107,11 +107,13 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "Frame")
         self.assertIsNone(player.media_content_id)
         self.assertIsNone(player.media_playlist)
+        self.assertEqual(player.extra_state_attributes, {})
         path = "/gallerys/Trips/photo.jpg"
-        for mode, expected in ((2, "Travel"), ("2", "Travel"), (1, None), (0, None)):
+        for mode, expected in ((2, "Travel"), ("2", "Travel"), (1, None), (0, None), ("0", None)):
             coordinator.data = {"image": path, "playlist": "Travel", "play_type": mode}
             self.assertEqual(player.media_content_id, path)
             self.assertEqual(player.media_playlist, expected)
+            self.assertEqual(player.extra_state_attributes, {"play_type": int(mode)})
 
     async def test_buttons_and_next_use_entity_client(self):
         for host in ("first", "second"):

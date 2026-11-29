@@ -180,6 +180,11 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         return path if isinstance(path, str) and path else None
 
     @property
+    def extra_state_attributes(self) -> dict[str, int]:
+        mode = (self.coordinator.data or {}).get("play_type")
+        return {"play_type": int(mode)} if str(mode) in ("0", "1", "2") else {}
+
+    @property
     def media_playlist(self) -> str | None:
         data = self.coordinator.data or {}
         if data.get("play_type") in (2, "2"):

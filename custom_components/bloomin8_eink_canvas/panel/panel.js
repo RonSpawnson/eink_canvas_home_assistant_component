@@ -77,6 +77,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _canAdvance: { state: true },
     _currentPhoto: { state: true },
     _activePlaylist: { state: true },
+    _singlePhoto: { state: true },
     _lastFrame: { state: true },
     _deleting: { state: true },
     _selectedImages: { state: true },
@@ -206,6 +207,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._canAdvance = Boolean(player?.attributes.supported_features & NEXT_TRACK);
     this._currentPhoto = player?.attributes.media_content_id;
     this._activePlaylist = player?.attributes.media_playlist;
+    this._singlePhoto = Boolean(this._currentPhoto && player?.attributes.play_type === 0);
   }
 
   _openSection(section) {
@@ -1088,17 +1090,18 @@ class Bloomin8LibraryPanel extends LitElement {
               : html`<p>The idle timeout setting is unavailable.</p>`}`}
         </div>
         <div>
-          <h3>Playlist intervals</h3>
+          <h3>Photo changes</h3>
+          ${this._singlePhoto ? html`<p><span class="battery-check" aria-hidden="true">✓</span> Showing a single photo. No playlist wake-ups are scheduled.</p>` : nothing}
           ${longInterval ? html`<p><span class="battery-check" aria-hidden="true">✓</span> ${active.name} keeps each photo on screen for at least an hour. Longer intervals let the frame sleep between changes.</p>` : nothing}
           ${this._shortPlaylists.length ? html`
-            <p>These playlists show some photos for less than an hour. Try 3 hours per photo to wake the frame less often.</p>
+            <p>These saved playlists show some photos for less than an hour. Try 3 hours per photo to wake the frame less often.</p>
             ${this._shortPlaylists.map(({ name }) => html`
               <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => this._run(async () => {
                 this._playlist = await this._call("playlists", { name });
                 this._section = "playlist";
                 this._editPlaylist(this._playlist, name);
               }, event.currentTarget)}>Edit ${name}</button>`)}
-          ` : longInterval ? nothing : html`<p>No short intervals found in the saved playlists.</p>`}
+          ` : this._singlePhoto || longInterval ? nothing : html`<p>No short intervals found in the saved playlists.</p>`}
         </div>
       </section>`;
   }
