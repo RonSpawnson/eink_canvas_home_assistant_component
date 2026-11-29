@@ -881,7 +881,8 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderSectionDialog() {
     const view = this._adding ? "picker" : this._draft ? "editor" : this._playlist ? "playlist" : this._section;
     return html`
-      <dialog class="library-dialog" data-view=${view} aria-labelledby="library-dialog-title"
+      <dialog class="library-dialog" data-view=${view} ?data-short-playlist=${view === "playlist" && this._playlist?.list.length < 6}
+        aria-labelledby="library-dialog-title"
         aria-busy=${Boolean(this._busy)} @cancel=${(event) => {
           event.preventDefault();
           this._backFromSection();

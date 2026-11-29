@@ -408,6 +408,20 @@ button:disabled, input:disabled, select:disabled { opacity: .55; cursor: default
 }
 .photo-dialog { width: min(720px, calc(100% - 24px)); }
 .library-dialog { width: min(960px, calc(100% - 24px)); }
+.library-dialog[data-view="playlist"] .image-grid {
+  grid-template-columns: repeat(var(--playlist-columns, 4), minmax(0, 1fr));
+}
+.library-dialog[data-short-playlist] { --playlist-columns: 3; }
+@media (min-width: 681px) {
+  .library-dialog[data-view="playlist"] { width: min(776px, calc(100% - 24px)); }
+  .library-dialog[data-short-playlist] { width: min(580px, calc(100% - 24px)); }
+}
+@media (max-width: 440px) {
+  .library-dialog[data-view="playlist"] { --playlist-columns: 3; }
+}
+@media (max-width: 320px) {
+  .library-dialog[data-view="playlist"] { --playlist-columns: 2; }
+}
 .library-dialog > section { padding: 0; border: 0; border-radius: 0; }
 .library-dialog > section > :first-child, .library-dialog[data-view="picker"] > .section-header {
   position: sticky;
