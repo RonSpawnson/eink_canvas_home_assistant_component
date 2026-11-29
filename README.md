@@ -99,6 +99,8 @@ Select a camera in the media browser to display a still image. If Home Assistant
 
 ### Images
 
+The Library shows a spinner on the active button while an upload or another form action runs.
+
 Playing a photo from Home Assistant Media uploads the prepared JPEG and requests display in the same operation.
 
 Home Assistant lowers JPEG quality when needed to fit the frame's 4 MiB upload limit. It preserves the selected crop and dimensions.

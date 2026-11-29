@@ -72,7 +72,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
   text-align: center;
 }
 .synchronizing p { margin-top: 6px; color: var(--muted-foreground); }
-.spinner {
+.spinner, .button[aria-busy="true"]::before {
   display: block;
   width: 28px;
   height: 28px;
@@ -82,7 +82,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 40px; }
   border-radius: 50%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .spinner { animation: spin 1s linear infinite; }
+  .spinner, .button[aria-busy="true"]::before { animation: spin 1s linear infinite; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -185,7 +185,10 @@ input, select {
 .button-destructive, .button-destructive:hover:not(:disabled) { color: var(--destructive); }
 .button-icon { flex: none; width: 36px; height: 36px; padding: 0; font-size: 20px; }
 .button-media { display: block; padding: 0; }
-.button-spinner {
+.button[aria-busy="true"]::before { content: ""; flex: none; }
+.playlist-cover[aria-busy="true"] { position: relative; }
+.playlist-cover[aria-busy="true"]::before { position: absolute; z-index: 1; inset: auto 10px 10px auto; }
+.button-spinner, .button[aria-busy="true"]::before {
   width: 14px;
   height: 14px;
   margin: 0;
