@@ -1,3 +1,4 @@
+import asyncio
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
@@ -25,6 +26,54 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.store.async_load = AsyncMock()
         self.on_change = Mock()
         self.cache = library.FrameLibrary(self.hass, self.api, "frame", on_change=self.on_change)
+
+    async def test_long_sync_sends_keepalive_and_stops_when_cancelled(self):
+        with patch("custom_components.bloomin8_eink_canvas.api_client._SYNC_KEEPALIVE_SECONDS", 0.01):
+            pinged = asyncio.Event()
+            blocked = asyncio.Event()
+            def keep_alive():
+                if self.api.whistle.await_count == 3:
+                    pinged.set()
+                return True
+
+            self.api.whistle.side_effect = keep_alive
+
+            async def read_galleries(*, wake):
+                await blocked.wait()
+                return []
+
+            self.api.get_galleries.side_effect = read_galleries
+            sync = asyncio.create_task(self.cache.async_refresh(wake=False))
+            try:
+                await asyncio.wait_for(pinged.wait(), 1)
+            finally:
+                sync.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await sync
+            count = self.api.whistle.await_count
+            await asyncio.sleep(0.03)
+            self.assertEqual(self.api.whistle.await_count, count)
+            self.api.async_ensure_awake.assert_not_awaited()
+
+    async def test_refresh_finishes_after_multiple_keepalives(self):
+        ready = asyncio.Event()
+
+        def keep_alive():
+            if self.api.whistle.await_count >= 3:
+                ready.set()
+            return True
+
+        async def read_galleries(*, wake):
+            await ready.wait()
+            return []
+
+        self.api.get_galleries.side_effect = read_galleries
+        self.api.whistle.side_effect = keep_alive
+        with patch("custom_components.bloomin8_eink_canvas.api_client._SYNC_KEEPALIVE_SECONDS", 0.01):
+            self.assertEqual(await asyncio.wait_for(self.cache.async_refresh(), 1), 0)
+            count = self.api.whistle.await_count
+            await asyncio.sleep(0.03)
+            self.assertEqual(self.api.whistle.await_count, count)
 
     async def test_refresh_follows_all_pages_and_reuses_previews_after_restart(self):
         image = BytesIO()

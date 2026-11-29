@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
-from .api_client import EinkCanvasApiClient
+from .api_client import EinkCanvasApiClient, keep_awake_during_sync
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -175,43 +175,45 @@ class FrameLibrary:
             reachable = await self._api.async_ensure_awake() if wake else await self._api.async_is_reachable()
             if not reachable:
                 raise HomeAssistantError("The frame is asleep or unreachable.")
-            galleries = await self._api.get_galleries(wake=False)
-            if galleries is None:
-                raise HomeAssistantError("Could not read the frame's galleries.")
-            updated = {
-                gallery["name"]: await self._async_read_gallery(gallery["name"])
-                for gallery in galleries
-                if isinstance(gallery, dict) and is_path_segment(gallery.get("name"))
-            }
-            preview_keys = await self._hass.async_add_executor_job(
-                lambda: {path.stem for path in self._directory.glob("*.jpg")}
-            )
-            for gallery, images in updated.items():
-                previous = self.galleries.get(gallery, {})
-                for name, image in images.items():
-                    old = previous.get(name, {})
-                    if (
-                        old.get("preview") in preview_keys
-                        and all(
-                            image[field] is None or old.get(field) in (None, image[field])
-                            for field in ("size", "time")
-                        )
-                    ):
-                        image["preview"] = old["preview"]
-                        for field in ("size", "time"):
-                            if image[field] is None:
-                                image[field] = old.get(field)
-            missing = await self._async_fill_previews(updated) if cache_previews else 0
-            self.galleries = updated
-            self._gallery_titles = {name: title for name, title in self._gallery_titles.items() if name in updated}
-            self.synced = True
-            await self._async_save()
-            return missing
+            async with keep_awake_during_sync(self._api):
+                galleries = await self._api.get_galleries(wake=False)
+                if galleries is None:
+                    raise HomeAssistantError("Could not read the frame's galleries.")
+                updated = {
+                    gallery["name"]: await self._async_read_gallery(gallery["name"])
+                    for gallery in galleries
+                    if isinstance(gallery, dict) and is_path_segment(gallery.get("name"))
+                }
+                preview_keys = await self._hass.async_add_executor_job(
+                    lambda: {path.stem for path in self._directory.glob("*.jpg")}
+                )
+                for gallery, images in updated.items():
+                    previous = self.galleries.get(gallery, {})
+                    for name, image in images.items():
+                        old = previous.get(name, {})
+                        if (
+                            old.get("preview") in preview_keys
+                            and all(
+                                image[field] is None or old.get(field) in (None, image[field])
+                                for field in ("size", "time")
+                            )
+                        ):
+                            image["preview"] = old["preview"]
+                            for field in ("size", "time"):
+                                if image[field] is None:
+                                    image[field] = old.get(field)
+                missing = await self._async_fill_previews(updated) if cache_previews else 0
+                self.galleries = updated
+                self._gallery_titles = {name: title for name, title in self._gallery_titles.items() if name in updated}
+                self.synced = True
+                await self._async_save()
+                return missing
 
     async def async_cache_missing_previews(self) -> None:
         async with self._lock:
             if await self._api.async_is_reachable():
-                await self._async_fill_previews(self.galleries)
+                async with keep_awake_during_sync(self._api):
+                    await self._async_fill_previews(self.galleries)
                 await self._async_save()
 
     async def _async_fill_previews(self, galleries: dict[str, dict[str, dict]]) -> int:

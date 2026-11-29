@@ -95,8 +95,10 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   set hass(hass) {
-    const batteryId = this._frames.find(({ id }) => id === this._frameId)?.battery_entity_id;
-    if (batteryId && this._hass?.states?.[batteryId]?.state !== hass.states?.[batteryId]?.state) {
+    const frame = this._frames.find(({ id }) => id === this._frameId);
+    if ([frame?.battery_entity_id, frame?.idle_entity_id].some(
+      (id) => id && this._hass?.states?.[id] !== hass.states?.[id]
+    )) {
       this.requestUpdate();
     }
     this._hass = hass;
@@ -926,6 +928,10 @@ class Bloomin8LibraryPanel extends LitElement {
                 <div class="overflow-items">
                   <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;
+                    this._openSection("battery");
+                  }}>Battery optimizations…</button>
+                  <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
+                    event.currentTarget.closest("details").open = false;
                     this._refresh();
                   }}>Refresh library</button>
                   <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
@@ -967,6 +973,7 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _renderSection() {
+    if (this._section === "battery") return this._renderBatteryOptions();
     if (this._section === "manage-galleries") return this._renderGalleryManager();
     if (this._adding) return this._renderPicker();
     if (this._draft) return this._renderEditor();
@@ -982,6 +989,11 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderLibrary() {
     const photos = this._filteredPhotos();
     return html`
+      ${this._canShortenIdle || this._shortPlaylists.length ? html`
+        <div class="battery-banner">
+          <span>Battery optimizations available</span>
+          <button type="button" class="button" ?disabled=${this._busy} @click=${() => this._openSection("battery")}>Review</button>
+        </div>` : nothing}
       <div class="library-layout">
         <div class="library-playlists">
           <div class="library-section-header">
@@ -1034,6 +1046,52 @@ class Bloomin8LibraryPanel extends LitElement {
           ${this._busy && !this._libraryImages.length ? nothing : this._renderImages(photos, this._deleting ? "delete" : "gallery")}
         </div>
       </div>`;
+  }
+
+  get _idleSelect() {
+    const frame = this._frames.find(({ id }) => id === this._frameId);
+    return this._hass.states?.[frame?.idle_entity_id];
+  }
+
+  get _canShortenIdle() {
+    const select = this._idleSelect;
+    return select?.attributes.options?.includes("10 seconds")
+      && select.attributes.options.includes(select.state) && select.state !== "10 seconds";
+  }
+
+  get _shortPlaylists() {
+    return this._playlists.filter(({ shortest_duration }) =>
+      Number.isFinite(shortest_duration) && shortest_duration < SECONDS_PER_HOUR);
+  }
+
+  _renderBatteryOptions() {
+    const idle = this._idleSelect;
+    return html`
+      <section class="battery-options">
+        ${this._dialogHeading("Battery optimizations")}
+        <div>
+          <h3>Time awake after activity</h3>
+          ${this._canShortenIdle ? html`
+            <p>The current setting is ${idle.state}. If you manage this frame with Home Assistant, choose 10 seconds. Home Assistant keeps it awake during library sync.</p>
+            <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => this._run(async () => {
+              await this._hass.callService("select", "select_option", { option: "10 seconds" }, { entity_id: idle.entity_id });
+              this._notice = "Idle timeout updated.";
+            }, event.currentTarget)}>Set to 10 seconds</button>` : html`
+            <p>${idle?.state === "10 seconds" ? "The idle timeout is already 10 seconds." : "The idle timeout setting is unavailable."}</p>`}
+        </div>
+        <div>
+          <h3>Playlist intervals</h3>
+          ${this._shortPlaylists.length ? html`
+            <p>These playlists show some photos for less than an hour. Try 3 hours per photo to wake the frame less often.</p>
+            ${this._shortPlaylists.map(({ name }) => html`
+              <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => this._run(async () => {
+                this._playlist = await this._call("playlists", { name });
+                this._section = "playlist";
+                this._editPlaylist(this._playlist, name);
+              }, event.currentTarget)}>Edit ${name}</button>`)}
+          ` : html`<p>No short intervals found in the saved playlists.</p>`}
+        </div>
+      </section>`;
   }
 
   _renderGalleryManager() {

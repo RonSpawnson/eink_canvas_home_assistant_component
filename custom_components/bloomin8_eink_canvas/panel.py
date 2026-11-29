@@ -161,6 +161,9 @@ def _ws_frames(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
                 "id": entry.entry_id,
                 "name": entry.title,
                 "entity_id": player.entity_id if player is not None else None,
+                "idle_entity_id": er.async_get(hass).async_get_entity_id(
+                    "select", DOMAIN, f"eink_display_{runtime.frame_id}_max_idle"
+                ),
                 "battery_entity_id": er.async_get(hass).async_get_entity_id(
                     "sensor", DOMAIN, f"eink_display_{runtime.frame_id}_battery"
                 ),
@@ -230,8 +233,12 @@ async def _ws_playlists(
         playlists = []
         for summary in coordinator.cached_playlists():
             thumbnails = []
+            details = coordinator.cached_playlist(summary["name"]) or {}
+            durations = [
+                item["duration"] for item in details.get("list", [])
+                if isinstance(item, dict) and isinstance(item.get("duration"), int) and item["duration"] >= 0
+            ] if details.get("type", "duration") == "duration" else []
             if player is not None:
-                details = coordinator.cached_playlist(summary["name"]) or {}
                 for item in details.get("list", []):
                     if not isinstance(item, dict) or not isinstance(path := item.get("name"), str):
                         continue
@@ -239,7 +246,7 @@ async def _ws_playlists(
                         thumbnails.append(player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path))
                         if len(thumbnails) == 7:
                             break
-            playlists.append(summary | {"thumbnail": thumbnails[0] if thumbnails else None, "thumbnails": thumbnails})
+            playlists.append(summary | {"shortest_duration": min(durations, default=None), "thumbnail": thumbnails[0] if thumbnails else None, "thumbnails": thumbnails})
         connection.send_result(msg["id"], playlists)
         return
 

@@ -33,7 +33,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .api_client import EinkCanvasApiClient
+from .api_client import EinkCanvasApiClient, keep_awake_during_sync
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -197,12 +197,13 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             if playlists is None:
                 raise HomeAssistantError("Could not read the frame's playlists.")
             details = {}
-            for item in playlists:
-                name = item["name"]
-                definition = await self._api.get_playlist(name, wake=False)
-                if definition is None:
-                    raise HomeAssistantError(f"Could not read playlist {name}.")
-                details[name] = definition
+            async with keep_awake_during_sync(self._api):
+                for item in playlists:
+                    name = item["name"]
+                    definition = await self._api.get_playlist(name, wake=False)
+                    if definition is None:
+                        raise HomeAssistantError(f"Could not read playlist {name}.")
+                    details[name] = definition
             self._playlists = {item["name"]: item for item in playlists}
             self._playlist_details = details
             self._playlists_updated_at = time.time()

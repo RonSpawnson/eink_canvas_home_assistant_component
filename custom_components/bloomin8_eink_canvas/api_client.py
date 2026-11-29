@@ -12,7 +12,8 @@ import logging
 import re
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -56,6 +57,25 @@ _BLE_POST_WAKE_SETTLE_SECONDS = 0.5
 _HTTP_ONLINE_POLL_INTERVAL_SECONDS = 1.0
 _DEFAULT_RIPPLE_URL = "https://einkshot-349134901638.us-central1.run.app/ripples/default"
 _MAX_RIPPLE_BYTES = 16 * 1024 * 1024
+
+
+# Half the shortest idle timeout offered by the integration.
+_SYNC_KEEPALIVE_SECONDS = 5
+
+
+@asynccontextmanager
+async def keep_awake_during_sync(api: EinkCanvasApiClient) -> AsyncIterator[None]:
+    async def keep_alive() -> None:
+        while True:
+            await api.whistle()
+            await asyncio.sleep(_SYNC_KEEPALIVE_SECONDS)
+
+    task = asyncio.create_task(keep_alive())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 class EinkCanvasApiClient:

@@ -41,7 +41,9 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
 
     def test_frames_reports_library_sync_state(self):
         registry = self.enterContext(patch.object(panel.er, "async_get")).return_value
-        registry.async_get_entity_id.return_value = "sensor.living_room_battery"
+        registry.async_get_entity_id.side_effect = lambda domain, *_: (
+            "select.living_room_idle" if domain == "select" else "sensor.living_room_battery"
+        )
         self.coordinator.data["battery"] = 64
         self.hass.config_entries.async_entries.return_value = [
             Mock(entry_id="one", title="Living Room", state=panel.ConfigEntryState.LOADED, options={}),
@@ -56,6 +58,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                     self.connection.send_result.call_args.args,
                     (1, [{
                         "id": "one", "name": "Living Room", "entity_id": None,
+                        "idle_entity_id": "select.living_room_idle",
                         "battery_entity_id": "sensor.living_room_battery", "battery": 64,
                         "library_synced": galleries_synced and playlists_cached,
                         "screen": {
@@ -96,7 +99,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
     async def test_playlist_rows_show_up_to_seven_cached_previews_in_order(self):
         self.coordinator.cached_playlists.return_value = [{"name": "Family"}, {"name": "Empty"}]
         paths = [f"/gallerys/travel/{i}.jpg" for i in range(9)]
-        self.coordinator.cached_playlist.side_effect = [{"list": [{"name": path} for path in paths]}, None]
+        self.coordinator.cached_playlist.side_effect = [{"list": [{"name": path, "duration": 60 if path == paths[-1] else 10800} for path in paths]}, None]
         self.library.image.side_effect = lambda path: {} if path == paths[0] else {"preview": path}
         player = Mock()
         player.get_browse_image_url.side_effect = lambda _type, key, **kwargs: f"/api/preview{key}"
@@ -106,8 +109,8 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
             )
         expected = [f"/api/preview{path}" for path in paths[1:8]]
         self.connection.send_result.assert_called_once_with(1, [
-            {"name": "Family", "thumbnail": expected[0], "thumbnails": expected},
-            {"name": "Empty", "thumbnail": None, "thumbnails": []},
+            {"name": "Family", "shortest_duration": 60, "thumbnail": expected[0], "thumbnails": expected},
+            {"name": "Empty", "shortest_duration": None, "thumbnail": None, "thumbnails": []},
         ])
         self.assertEqual(self.library.image.call_count, 8)
         self.assertEqual(self.api.mock_calls, [])

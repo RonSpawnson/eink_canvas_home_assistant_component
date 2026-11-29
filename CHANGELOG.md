@@ -7,6 +7,9 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Battery optimizations
+- The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Long syncs send keep-alives until they finish.
+
 ### Wake and library access
 - Use **Wake** to keep a frame awake over Wi-Fi or wake it through Bluetooth. A Bluetooth wake reads the frame’s IP address and saves changes to the config entry. Existing Wake automations keep their entity ID. Change automations that press **Whistle** to press **Wake**.
 - Opening a frame’s Library or media browser for the first time can wake it to build the cache.

@@ -518,6 +518,7 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
   .playlist-covers { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); padding: 0; }
 }
 
+.library-dialog[data-view="battery"],
 .library-dialog[data-view="manage-galleries"] {
   inset: 0;
   width: min(400px, calc(100% - 24px));
@@ -529,3 +530,17 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 }
 .gallery-field { display: grid; gap: 4px; margin-top: 10px; }
 .manage-gallery-form .actions { justify-content: flex-end; margin-top: 12px; }
+
+.battery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--muted);
+  border-radius: var(--radius);
+}
+.battery-options { display: grid; gap: 18px; }
+.battery-options p { color: var(--muted-foreground); }
+.battery-options .button:not(.button-icon) { margin: 6px 6px 0 0; }
