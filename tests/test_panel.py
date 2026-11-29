@@ -182,6 +182,28 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
                     self.assertEqual(jpeg.size, size)
                     self.assertEqual(jpeg.getpixel((0, 0)), (edge, edge, edge))
 
+    async def test_frame_data_upload_preserves_bytes_and_reports_rejection(self):
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())
+        self.coordinator.async_request_refresh = AsyncMock()
+        self.api.upload_dithered_image_data.side_effect = [True, False]
+        data = b"\xff\x00\x01"
+        view = panel.PanelImageUploadView()
+        for accepted in (True, False):
+            file = FileField("image", "landscape.bin", BytesIO(data), "application/octet-stream", {})
+            request = Mock(app={panel.KEY_HASS: self.hass}, post=AsyncMock(return_value={
+                "framing": "dithered", "image": file,
+            }))
+            if accepted:
+                response = await unwrap(view.post)(view, request, "one")
+                self.assertEqual(response.status, 204)
+            else:
+                with self.assertRaises(panel.web.HTTPBadGateway):
+                    await unwrap(view.post)(view, request, "one")
+        self.assertEqual(self.api.upload_dithered_image_data.await_count, 2)
+        self.api.upload_dithered_image_data.assert_awaited_with(data, "landscape.bin")
+        self.coordinator.async_request_refresh.assert_awaited_once_with()
+        self.library.async_upload_image.assert_not_called()
+
     async def test_upload_reports_empty_and_invalid_files_before_contacting_frame(self):
         self.hass.config_entries.async_get_entry.return_value = Mock(options={})
         self.hass.async_add_executor_job = AsyncMock(side_effect=lambda work: work())

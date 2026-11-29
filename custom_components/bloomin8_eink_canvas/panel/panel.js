@@ -286,9 +286,10 @@ class Bloomin8LibraryPanel extends LitElement {
     const file = input.files[0];
     if (!file) return;
     this._error = "";
+    const dithered = input.id === "dithered-file";
     const gallery = this._gallery ?? (this._galleries.find(({ name }) => name === "default") ?? this._galleries[0])?.name ?? "default";
     this._uploadDraft = {
-      file, gallery, reading: true, framing: "cover",
+      file, gallery, reading: true, framing: dithered ? "dithered" : "cover",
       crop: { x: 0.5, y: 0.5, zoom: 1 },
     };
     await this.updateComplete;
@@ -300,7 +301,7 @@ class Bloomin8LibraryPanel extends LitElement {
       const bytes = await file.arrayBuffer();
       if (this._uploadDraft?.file !== file) return;
       if (!bytes.byteLength || bytes.byteLength !== file.size) throw new Error();
-      const still = heicStill(bytes);
+      const still = !dithered && heicStill(bytes);
       let copy;
       if (still) {
         errorMessage = "Could not convert the HEIC photo. Try a JPEG copy.";
@@ -311,7 +312,7 @@ class Bloomin8LibraryPanel extends LitElement {
       } else {
         copy = new File([bytes], file.name, { type: file.type });
       }
-      this._uploadDraft = { ...this._uploadDraft, reading: false, file: copy, url: URL.createObjectURL(copy) };
+      this._uploadDraft = { ...this._uploadDraft, reading: false, ready: true, file: copy, url: dithered ? undefined : URL.createObjectURL(copy) };
     } catch {
       if (this._uploadDraft?.file !== file) return;
       this._uploadDraft = { ...this._uploadDraft, reading: false };
@@ -393,7 +394,7 @@ class Bloomin8LibraryPanel extends LitElement {
     const { file, framing, gallery, crop } = this._uploadDraft;
     const data = new FormData();
     data.set("image", file);
-    data.set("gallery", gallery);
+    if (framing !== "dithered") data.set("gallery", gallery);
     data.set("framing", framing);
     if (framing === "cover") data.set("crop", JSON.stringify([crop.x, crop.y, crop.zoom]));
     this._run(async () => {
@@ -402,6 +403,11 @@ class Bloomin8LibraryPanel extends LitElement {
         { method: "POST", body: data }
       );
       if (!response.ok) throw new Error(await response.text() || "The upload failed.");
+      if (framing === "dithered") {
+        this._notice = "Pre-dithered data uploaded.";
+        dialog.close();
+        return;
+      }
       const image = await response.json();
       this._libraryImages = [...this._libraryImages.filter(({ path }) => path !== image.path), image];
       this._notice = "Image uploaded.";
@@ -904,6 +910,7 @@ class Bloomin8LibraryPanel extends LitElement {
             ${this._renderFrameMenu()}
             <div class="actions library-actions">
               ${this._renderAddFile("library-file")}
+              <input type="file" id="dithered-file" accept=".bin,.dat,.raw,application/octet-stream" hidden @change=${this._chooseUpload}>
               <details class="overflow" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
                 <summary class="button button-icon" aria-label="Library actions" title="Library actions">
                   <span class="more-icon" aria-hidden="true"></span>
@@ -913,6 +920,12 @@ class Bloomin8LibraryPanel extends LitElement {
                     event.currentTarget.closest("details").open = false;
                     this._refresh();
                   }}>Refresh library</button>
+                  <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
+                    event.currentTarget.closest("details").open = false;
+                    const input = this.renderRoot.getElementById("dithered-file");
+                    input.value = "";
+                    input.click();
+                  }}>Upload frame data…</button>
                   ${this._gallery ? html`
                     <button type="button" class="button button-ghost" ?disabled=${this._busy || this._deleting}
                       @click=${(event) => {
@@ -1095,6 +1108,7 @@ class Bloomin8LibraryPanel extends LitElement {
 
   _renderUpload() {
     const draft = this._uploadDraft;
+    const dithered = draft.framing === "dithered";
     const screen = this._frames.find(({ id }) => id === this._frameId).screen ?? {
       width: 1200, height: 1600, orientation: "portrait", fill_mode: "auto", contain_color: "white",
     };
@@ -1113,27 +1127,28 @@ class Bloomin8LibraryPanel extends LitElement {
       cropStyle = `width:${width * 100}%;height:${height * 100}%;left:${(0.5 - crop.x * width) * 100}%;top:${(0.5 - crop.y * height) * 100}%`;
     }
     return html`
-      <dialog class="photo-dialog upload-preview" aria-label="Add photo"
+      <dialog class="photo-dialog upload-preview" aria-labelledby="upload-title"
         @close=${this._closeUpload} @cancel=${(event) => { if (this._busy) event.preventDefault(); }}>
-        <h2>Add photo</h2>
-        ${!this._gallery ? html`
-          <div class="upload-field">
-            <label for="upload-gallery">Gallery</label>
-            <select id="upload-gallery" ?disabled=${this._busy}
-              @change=${(event) => { this._uploadDraft = { ...draft, gallery: event.target.value }; }}>
-              ${galleries.map(({ name, label = name }) => html`
-                <option value=${name} .selected=${name === draft.gallery}>${label}</option>`)}
+        <h2 id="upload-title">${dithered ? "Upload frame data" : "Add photo"}</h2>
+        ${dithered ? html`<p class="message">Upload ${draft.file.name} directly to the canvas. Use raw image data prepared for this frame.</p>` : html`
+          ${!this._gallery ? html`
+            <div class="upload-field">
+              <label for="upload-gallery">Gallery</label>
+              <select id="upload-gallery" ?disabled=${this._busy}
+                @change=${(event) => { this._uploadDraft = { ...draft, gallery: event.target.value }; }}>
+                ${galleries.map(({ name, label = name }) => html`
+                  <option value=${name} .selected=${name === draft.gallery}>${label}</option>`)}
+              </select>
+            </div>` : nothing}
+          <label class="upload-field">
+            Framing
+            <select .value=${draft.framing} ?disabled=${this._busy}
+              @change=${(event) => { this._uploadDraft = { ...draft, framing: event.target.value }; }}>
+              <option value="cover">Crop to fill canvas</option>
+              <option value="default">Use canvas settings</option>
+              <option value="original">Keep framing of already-edited photo</option>
             </select>
-          </div>` : nothing}
-        <label class="upload-field">
-          Framing
-          <select .value=${draft.framing} ?disabled=${this._busy}
-            @change=${(event) => { this._uploadDraft = { ...draft, framing: event.target.value }; }}>
-            <option value="cover">Crop to fill canvas</option>
-            <option value="default">Use canvas settings</option>
-            <option value="original">Keep framing of already-edited photo</option>
-          </select>
-        </label>
+          </label>`}
         ${draft.url ? html`<div class=${draft.framing === "original" ? "upload-original" : crop ? "upload-canvas upload-crop" : "upload-canvas"}
           ?hidden=${draft.previewFailed}
           style=${`--canvas-ratio:${ratio};--image-fit:${fit};--canvas-color:${screen.contain_color}`}
@@ -1147,7 +1162,7 @@ class Bloomin8LibraryPanel extends LitElement {
               this._uploadDraft = { ...this._uploadDraft, aspect: naturalWidth / naturalHeight };
             }}
             @error=${() => this._retryUploadPreview(draft)}>
-        </div>` : draft.reading ? html`<p role="status">Reading photo…</p>` : nothing}
+        </div>` : draft.reading ? html`<p role="status">Reading file…</p>` : nothing}
         ${crop ? html`
           <label class="crop-zoom">Zoom
             <input type="range" min="1" max=${MAX_CROP_ZOOM} step="any" .value=${String(crop.zoom)}
@@ -1157,7 +1172,7 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
           <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
-          <button type="button" class="button button-primary" ?disabled=${this._busy || !draft.url} @click=${this._upload}>Upload photo</button>
+          <button type="button" class="button button-primary" ?disabled=${this._busy || !draft.ready} @click=${this._upload}>${dithered ? "Upload to canvas" : "Upload photo"}</button>
         </div>
       </dialog>`;
   }

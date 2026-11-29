@@ -389,12 +389,23 @@ class PanelImageUploadView(HomeAssistantView):
         image = form.get("image")
         if not isinstance(image, FileField):
             raise web.HTTPBadRequest(text="Choose an image file to upload.")
+        raw = await hass.async_add_executor_job(image.file.read)
+        if not raw:
+            raise web.HTTPBadRequest(text="The selected file was empty. Save a copy to your device and select it again.")
+        framing = form.get("framing", "default")
+        if framing == "dithered":
+            if not is_path_segment(image.filename):
+                raise web.HTTPBadRequest(text="Choose a data file with a valid filename.")
+            if not await runtime.api_client.upload_dithered_image_data(raw, image.filename):
+                raise web.HTTPBadGateway(text="The frame could not accept the pre-dithered data.")
+            await runtime.coordinator.async_request_refresh()
+            return web.Response(status=204)
+
         try:
             gallery = _GALLERY(form.get("gallery"))
         except vol.Invalid as err:
             raise web.HTTPBadRequest(text="Choose a gallery.") from err
 
-        framing = form.get("framing", "default")
         if framing not in ("default", "original", FILL_MODE_COVER):
             raise web.HTTPBadRequest(text="Choose a framing option.")
         crop = None
@@ -406,9 +417,6 @@ class PanelImageUploadView(HomeAssistantView):
                 crop = (x, y, zoom)
             except (TypeError, ValueError) as err:
                 raise web.HTTPBadRequest(text="Choose a valid crop.") from err
-        raw = await hass.async_add_executor_job(image.file.read)
-        if not raw:
-            raise web.HTTPBadRequest(text="The selected file was empty. Save a copy to your device and select it again.")
         width, height = _frame_resolution(runtime)
         try:
             jpeg = await _to_jpeg_bytes(

@@ -60,7 +60,7 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
   * `bloomin8_eink_canvas.upload_images_multi`: Batch upload multiple images in one request.
-  * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload pre-processed dithered raw image data (advanced).
+  * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload raw image data already dithered for the frame. In the Library, open the **⋯** menu and select **Upload frame data…** to choose a file and send it directly to the canvas.
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
 
 ## Troubleshooting (When Things Go Wrong)

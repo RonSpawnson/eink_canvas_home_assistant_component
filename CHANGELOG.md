@@ -36,6 +36,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
+- Send a pre-dithered data file directly to the canvas with **Upload frame data…** in the Library menu.
 - Preview, crop, and upload the still image from HEIC files and Live Photos in the Library.
 - Report unreadable selections in Add photo and clear upload errors when the dialog closes.
 - Retry the local photo preview if the browser cannot open its temporary file URL.
