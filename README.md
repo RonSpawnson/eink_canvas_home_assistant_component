@@ -63,18 +63,6 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
   * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload pre-processed dithered raw image data (advanced).
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
 
-## Power saving
-
-The first time you open the Library or the frame’s media browser, Home Assistant wakes the frame if needed and syncs the library. The media browser downloads previews in the background. Later visits use the saved library. Green badges mark the last photo and active playlist reported by the frame. **Refresh library** and **Retry preview** can wake the frame. The panel downloads its interface assets from jsDelivr. Photo storage and frame control stay on your local network.
-
-At startup, Home Assistant shows cached readings first, then checks Wi-Fi once in the background without waking the frame. Actions that change the display also refresh device info. If scheduled image pulling is enabled on the frame, Home Assistant reads its next pull time and checks Wi-Fi once, five seconds after that time. This check never wakes the frame over Bluetooth. The connectivity sensor checks cached information locally.
-
-By default, the **Connectivity** sensor starts using Bluetooth presence once Home Assistant discovers the frame over Bluetooth. If you set up the frame by IP first, Home Assistant matches a later Bluetooth discovery to the same entry by its Bluetooth address. Home Assistant remembers the sighting across restarts. A sleeping frame can advertise while its Wi-Fi is off. If you move the frame out of proxy range, open the integration options and set **Use Bluetooth presence for connectivity** to **Never**. Select **Always** to use sightings before the first sighting.
-
-Press **Wake** to reset the frame’s inactivity timer over Wi-Fi. If the frame is unreachable, Home Assistant uses a Bluetooth proxy to wake it and read its current IP address. Home Assistant updates the config entry if the address changed and waits for Wi-Fi. Automations can call `button.press` on the Wake button before contacting the frame.
-
------
-
 ## Troubleshooting (When Things Go Wrong)
 
 **Canvas not responding?**
