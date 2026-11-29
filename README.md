@@ -34,11 +34,12 @@ See the [firmware requests](docs/firmware-requests.md) for proposed changes to t
 | Setup and options | Choose a nearby frame, configure its Wi-Fi over Bluetooth, and turn off its wake and sleep sounds. During Wi-Fi setup, Home Assistant can download the default ripple effect for the screen model. Adjust image orientation, fill, and background color in the integration options. |
 | Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. **Now showing** updates when the frame reports its final photo. |
 | Media browser | Browse frame galleries and local playlists, play an entire playlist or a single photo, and send a still from a Home Assistant camera or image entity. |
-| Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. **Refresh library** syncs external changes and reuses previews already saved. |
+| Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. Confirm **Refresh library** to wake the frame if needed. The sync checks for external changes and reuses previews already saved. |
 | Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant fits the JPEG to the frame’s upload limit and supports the 28.5-inch screen at 2160 × 3060. |
 | Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. [Related PR #31][pr31] |
 | Bluetooth wake and presence | **Wake** keeps an online frame awake or wakes it over Bluetooth and waits for Wi-Fi. The Connectivity sensor can use Bluetooth sightings, including from a proxy added after IP setup. [Related PR #30][pr30] |
-| Power saving | Open **Battery optimizations** from the Library menu to shorten the idle timeout or review playlists with frequent photo changes. Home Assistant keeps the frame awake during library sync. Entities share one set of readings. Home Assistant shows cached readings at startup, checks Wi-Fi in the background, and refreshes after display actions and scheduled image pulls. |
+| Power saving | Open **Battery optimizations** from the Library menu to shorten the idle timeout or review playlists with frequent photo changes. Green checks show when the idle timeout and active playlist already save battery. A long sync extends the wake time shortly before the idle timer expires. Entities share one set of readings. Home Assistant shows cached readings at startup, checks Wi-Fi in the background, and refreshes after display actions and scheduled image pulls. |
+| Frame firmware | Home Assistant checks the BLOOMIN8 release catalog daily without waking the frame. The device page shows the installed and latest listed versions for a 28.5-inch AB0128.5 frame with an EL285TW2 screen. Use the BLOOMIN8 app for installation. |
 | Device information | Find firmware and hardware details on the device page, free storage in MB under Diagnostics, and the current image in the media player’s title. |
 | Automation controls | Use the frame’s buttons for device commands, select entities for sleep and wake settings, and the media player’s **Next** action during local playlist or gallery playback. See the [changelog](CHANGELOG.md) for replacements for removed actions and sensors. |
 
@@ -62,8 +63,12 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
   * `bloomin8_eink_canvas.upload_image_url`: Choose **Upload image** to pick an image from Home Assistant media, upload a file, or enter a web URL. Select a destination gallery and whether to show the image immediately.
   * `bloomin8_eink_canvas.upload_image_data`: Upload base64-encoded image bytes, convert to JPEG, optionally process for screen.
   * `bloomin8_eink_canvas.upload_images_multi`: Batch upload multiple images in one request.
-  * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload raw image data already dithered for the frame. In the Library, open the **⋯** menu and select **Upload frame data…** to choose a file and send it directly to the canvas.
+  * `bloomin8_eink_canvas.upload_dithered_image_data`: Upload raw image data already dithered for the frame.
   * `bloomin8_eink_canvas.delete_image`: Delete a specific image from a gallery.
+
+### Pre-dithered files
+
+Open the Library’s **⋯** menu and select **Add pre-dithered file…**. Use a raw pixel file prepared for your frame’s resolution and e-ink color format. Select **Choose file…**, review the filename, then select **Upload to canvas** to display it immediately. For JPEG, PNG, or HEIC photos, use the Library’s **Add file** button.
 
 ## Troubleshooting (When Things Go Wrong)
 

@@ -8,7 +8,10 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Battery optimizations
-- The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Long syncs send keep-alives until they finish.
+- The Library suggests a 10-second idle timeout and flags playlists with photo intervals under one hour. Green checks mark the minimum idle timeout and an active playlist with at least one hour per photo. Sync sends a keep-alive near the idle deadline.
+
+### Frame firmware
+- See the installed and latest listed firmware versions on the device page of a 28.5-inch AB0128.5 frame. Checking for an update leaves the frame asleep.
 
 ### Wake and library access
 - Use **Wake** to keep a frame awake over Wi-Fi or wake it through Bluetooth. A Bluetooth wake reads the frame’s IP address and saves changes to the config entry. Existing Wake automations keep their entity ID. Change automations that press **Whistle** to press **Wake**.
@@ -39,7 +42,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
-- Send a pre-dithered data file directly to the canvas with **Upload frame data…** in the Library menu.
+- Choose **Add pre-dithered file…** in the Library menu for instructions before selecting a file. Manual library refresh asks for confirmation because it can wake the frame.
 - Preview, crop, and upload the still image from HEIC files and Live Photos in the Library.
 - Report unreadable selections in Add photo and clear upload errors when the dialog closes.
 - Retry the local photo preview if the browser cannot open its temporary file URL.

@@ -238,6 +238,10 @@ async def _ws_playlists(
                 item["duration"] for item in details.get("list", [])
                 if isinstance(item, dict) and isinstance(item.get("duration"), int) and item["duration"] >= 0
             ] if details.get("type", "duration") == "duration" else []
+            shortest = min(durations, default=None)
+            # A partial list can establish a short interval, but cannot confirm a long one.
+            if shortest is not None and shortest >= 3600 and len(durations) != len(details["list"]):
+                shortest = None
             if player is not None:
                 for item in details.get("list", []):
                     if not isinstance(item, dict) or not isinstance(path := item.get("name"), str):
@@ -246,7 +250,7 @@ async def _ws_playlists(
                         thumbnails.append(player.get_browse_image_url(PREVIEW_MEDIA_TYPE, preview, media_image_id=path))
                         if len(thumbnails) == 7:
                             break
-            playlists.append(summary | {"shortest_duration": min(durations, default=None), "thumbnail": thumbnails[0] if thumbnails else None, "thumbnails": thumbnails})
+            playlists.append(summary | {"shortest_duration": shortest, "thumbnail": thumbnails[0] if thumbnails else None, "thumbnails": thumbnails})
         connection.send_result(msg["id"], playlists)
         return
 

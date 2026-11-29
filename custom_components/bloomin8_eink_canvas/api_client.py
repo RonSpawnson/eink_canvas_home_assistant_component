@@ -59,18 +59,9 @@ _DEFAULT_RIPPLE_URL = "https://einkshot-349134901638.us-central1.run.app/ripples
 _MAX_RIPPLE_BYTES = 16 * 1024 * 1024
 
 
-# Half the shortest idle timeout offered by the integration.
-_SYNC_KEEPALIVE_SECONDS = 5
-
-
 @asynccontextmanager
 async def keep_awake_during_sync(api: EinkCanvasApiClient) -> AsyncIterator[None]:
-    async def keep_alive() -> None:
-        while True:
-            await api.whistle()
-            await asyncio.sleep(_SYNC_KEEPALIVE_SECONDS)
-
-    task = asyncio.create_task(keep_alive())
+    task = asyncio.create_task(api.async_keep_alive_for_sync())
     try:
         yield
     finally:
@@ -107,6 +98,9 @@ class EinkCanvasApiClient:
         self._ble_wake_lock = asyncio.Lock()
         # Rate limit: avoid spamming BLE wake on repeated calls.
         self._last_ble_wake_attempt = 0.0
+        self.max_idle_seconds = 10
+        self._last_idle_reset: float | None = None
+        self._keepalive_lock = asyncio.Lock()
 
         # Some device firmwares send invalid HTTP response headers (e.g., duplicate
         # Content-Length) on /upload responses. Once detected, we switch to a lenient
@@ -340,6 +334,8 @@ class EinkCanvasApiClient:
             result = await async_ble_wake(
                 self._hass, self._mac_address, read_ip=True, on_connected=self._on_ble_connected
             )
+            if result.ok:
+                self._last_idle_reset = now
             if result.ok and result.ip_address and result.ip_address != self._host:
                 self._host = result.ip_address
                 if self._on_host_changed is not None:
@@ -712,14 +708,35 @@ class EinkCanvasApiClient:
             )
             return False
 
+    def _sync_keepalive_delay(self, now: float) -> float:
+        idle = self.max_idle_seconds
+        if idle <= 0:
+            return float("inf")
+        if self._last_idle_reset is None:
+            return 0
+        return max(0, self._last_idle_reset + idle - min(5, idle / 2) - now)
+
+    async def async_keep_alive_for_sync(self) -> None:
+        while True:
+            async with self._keepalive_lock:
+                delay = self._sync_keepalive_delay(time.monotonic())
+                if delay == 0:
+                    if not await self.whistle():
+                        return
+                    delay = self._sync_keepalive_delay(time.monotonic())
+            # Recheck the cached timeout locally in case the user changes it during sync.
+            await asyncio.sleep(min(5, delay))
+
     async def whistle(self) -> bool:
         """Send keep-alive signal."""
+        started = time.monotonic()
         try:
             async with async_timeout.timeout(10):
                 async with self._session.get(
                     f"http://{self._host}{ENDPOINT_WHISTLE}"
                 ) as response:
                     if response.status == 200:
+                        self._last_idle_reset = started
                         _LOGGER.debug("Whistle command sent successfully")
                         return True
                     _LOGGER.error("Whistle failed with status %s", response.status)

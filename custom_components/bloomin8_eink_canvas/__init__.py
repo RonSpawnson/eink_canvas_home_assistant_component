@@ -111,6 +111,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.SELECT,
+    Platform.UPDATE,
 ]
 
 
@@ -269,6 +270,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
     @callback
     def _on_coordinator_update() -> None:
         if coordinator.data is not None:
+            if isinstance(idle := coordinator.data.get("max_idle"), int):
+                api_client.max_idle_seconds = idle
             if not entry.data.get(CONF_MAC_ADDRESS) and (mac := normalize_bt_mac(coordinator.data.get("bt_mac"))):
                 # An upgraded entry can receive its first device info after the frame wakes.
                 hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, CONF_MAC_ADDRESS: mac})

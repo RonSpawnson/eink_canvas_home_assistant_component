@@ -544,3 +544,6 @@ fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 .battery-options { display: grid; gap: 18px; }
 .battery-options p { color: var(--muted-foreground); }
 .battery-options .button:not(.button-icon) { margin: 6px 6px 0 0; }
+
+.battery-check { color: #167244; font-weight: 700; }
+:host([dark]) .battery-check { color: #78da9f; }

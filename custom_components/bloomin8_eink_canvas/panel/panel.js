@@ -732,7 +732,9 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _refresh() {
-    this._run(() => this._syncLibrary());
+    if (window.confirm("Refresh the library? This can wake the frame and use battery while it syncs photos and playlists.")) {
+      this._run(() => this._syncLibrary());
+    }
   }
 
   async _syncLibrary(initial = false) {
@@ -920,7 +922,6 @@ class Bloomin8LibraryPanel extends LitElement {
             ${this._renderFrameMenu()}
             <div class="actions library-actions">
               ${this._renderAddFile("library-file")}
-              <input type="file" id="dithered-file" accept=".bin,.dat,.raw,application/octet-stream" hidden @change=${this._chooseUpload}>
               <details class="overflow" @focusout=${this._closeMenuOnBlur} @keydown=${this._closeMenuOnEscape}>
                 <summary class="button button-icon" aria-label="Library actions" title="Library actions">
                   <span class="more-icon" aria-hidden="true"></span>
@@ -932,14 +933,17 @@ class Bloomin8LibraryPanel extends LitElement {
                   }}>Battery optimizations…</button>
                   <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;
-                    this._refresh();
-                  }}>Refresh library</button>
+                    this._error = "";
+                    this._uploadDraft = { framing: "dithered" };
+                    this.updateComplete.then(() => {
+                      this.renderRoot.querySelector(".upload-preview")?.showModal();
+                      this._syncDialogHistory();
+                    });
+                  }}>Add pre-dithered file…</button>
                   <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
                     event.currentTarget.closest("details").open = false;
-                    const input = this.renderRoot.getElementById("dithered-file");
-                    input.value = "";
-                    input.click();
-                  }}>Upload frame data…</button>
+                    this._refresh();
+                  }}>Refresh library</button>
                   ${this._gallery ? html`
                     <button type="button" class="button button-ghost" ?disabled=${this._busy || this._deleting}
                       @click=${(event) => {
@@ -1066,6 +1070,8 @@ class Bloomin8LibraryPanel extends LitElement {
 
   _renderBatteryOptions() {
     const idle = this._idleSelect;
+    const active = this._playlists.find(({ name }) => name === this._activePlaylist);
+    const longInterval = Number.isFinite(active?.shortest_duration) && active.shortest_duration >= SECONDS_PER_HOUR;
     return html`
       <section class="battery-options">
         ${this._dialogHeading("Battery optimizations")}
@@ -1077,10 +1083,13 @@ class Bloomin8LibraryPanel extends LitElement {
               await this._hass.callService("select", "select_option", { option: "10 seconds" }, { entity_id: idle.entity_id });
               this._notice = "Idle timeout updated.";
             }, event.currentTarget)}>Set to 10 seconds</button>` : html`
-            <p>${idle?.state === "10 seconds" ? "The idle timeout is already 10 seconds." : "The idle timeout setting is unavailable."}</p>`}
+            ${idle?.state === "10 seconds"
+              ? html`<p><span class="battery-check" aria-hidden="true">✓</span> The idle timeout is already 10 seconds.</p>`
+              : html`<p>The idle timeout setting is unavailable.</p>`}`}
         </div>
         <div>
           <h3>Playlist intervals</h3>
+          ${longInterval ? html`<p><span class="battery-check" aria-hidden="true">✓</span> ${active.name} keeps each photo on screen for at least an hour. Longer intervals let the frame sleep between changes.</p>` : nothing}
           ${this._shortPlaylists.length ? html`
             <p>These playlists show some photos for less than an hour. Try 3 hours per photo to wake the frame less often.</p>
             ${this._shortPlaylists.map(({ name }) => html`
@@ -1089,7 +1098,7 @@ class Bloomin8LibraryPanel extends LitElement {
                 this._section = "playlist";
                 this._editPlaylist(this._playlist, name);
               }, event.currentTarget)}>Edit ${name}</button>`)}
-          ` : html`<p>No short intervals found in the saved playlists.</p>`}
+          ` : longInterval ? nothing : html`<p>No short intervals found in the saved playlists.</p>`}
         </div>
       </section>`;
   }
@@ -1199,8 +1208,11 @@ class Bloomin8LibraryPanel extends LitElement {
     return html`
       <dialog class="photo-dialog upload-preview" aria-labelledby="upload-title"
         @close=${this._closeUpload} @cancel=${(event) => { if (this._busy) event.preventDefault(); }}>
-        <h2 id="upload-title">${dithered ? "Upload frame data" : "Add photo"}</h2>
-        ${dithered ? html`<p class="message">Upload ${draft.file.name} directly to the canvas. Use raw image data prepared for this frame.</p>` : html`
+        <h2 id="upload-title">${dithered ? "Add pre-dithered file" : "Add photo"}</h2>
+        ${dithered ? html`<p class="message">A pre-dithered file contains pixels already converted to your frame’s colors and resolution. Uploading it displays the image immediately. For a regular photo, use Add file in the Library.</p>
+          <p><a href="https://github.com/balloobbot/eink_canvas_home_assistant_component#pre-dithered-files" target="_blank" rel="noopener noreferrer">About pre-dithered files</a></p>
+          <input type="file" id="dithered-file" accept=".bin,.dat,.raw,application/octet-stream" hidden @change=${this._chooseUpload}>
+          ${draft.file ? html`<p class="message">${draft.file.name}</p>` : nothing}` : html`
           ${!this._gallery ? html`
             <div class="upload-field">
               <label for="upload-gallery">Gallery</label>
@@ -1242,7 +1254,9 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
           <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
-          <button type="button" class="button button-primary" ?disabled=${this._busy || !draft.ready} @click=${this._upload}>${dithered ? "Upload to canvas" : "Upload photo"}</button>
+          ${dithered && !draft.file ? html`
+            <button type="button" class="button button-primary" @click=${() => this.renderRoot.getElementById("dithered-file").click()}>Choose file…</button>
+          ` : html`<button type="button" class="button button-primary" ?disabled=${this._busy || !draft.ready} @click=${this._upload}>${dithered ? "Upload to canvas" : "Upload photo"}</button>`}
         </div>
       </dialog>`;
   }

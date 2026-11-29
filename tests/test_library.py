@@ -1,4 +1,5 @@
 import asyncio
+import time
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +12,7 @@ from PIL import Image
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.bloomin8_eink_canvas import library
+from custom_components.bloomin8_eink_canvas.api_client import EinkCanvasApiClient
 
 
 class FrameLibraryTests(IsolatedAsyncioTestCase):
@@ -27,53 +29,53 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.on_change = Mock()
         self.cache = library.FrameLibrary(self.hass, self.api, "frame", on_change=self.on_change)
 
-    async def test_long_sync_sends_keepalive_and_stops_when_cancelled(self):
-        with patch("custom_components.bloomin8_eink_canvas.api_client._SYNC_KEEPALIVE_SECONDS", 0.01):
-            pinged = asyncio.Event()
-            blocked = asyncio.Event()
-            def keep_alive():
-                if self.api.whistle.await_count == 3:
-                    pinged.set()
-                return True
+    def setup_keepalive(self, idle, last_reset):
+        with patch("custom_components.bloomin8_eink_canvas.api_client.async_get_clientsession"):
+            client = EinkCanvasApiClient(self.hass, "frame")
+        client.max_idle_seconds = idle
+        client._last_idle_reset = last_reset
+        self.api.async_keep_alive_for_sync.side_effect = client.async_keep_alive_for_sync
+        return client
 
-            self.api.whistle.side_effect = keep_alive
+    async def test_long_sync_keeps_alive_until_cancelled(self):
+        client = self.setup_keepalive(0.02, None)
+        pinged = asyncio.Event()
 
-            async def read_galleries(*, wake):
-                await blocked.wait()
-                return []
-
-            self.api.get_galleries.side_effect = read_galleries
-            sync = asyncio.create_task(self.cache.async_refresh(wake=False))
-            try:
-                await asyncio.wait_for(pinged.wait(), 1)
-            finally:
-                sync.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await sync
-            count = self.api.whistle.await_count
-            await asyncio.sleep(0.03)
-            self.assertEqual(self.api.whistle.await_count, count)
-            self.api.async_ensure_awake.assert_not_awaited()
-
-    async def test_refresh_finishes_after_multiple_keepalives(self):
-        ready = asyncio.Event()
-
-        def keep_alive():
-            if self.api.whistle.await_count >= 3:
-                ready.set()
+        async def whistle():
+            client._last_idle_reset = time.monotonic()
+            if client.whistle.await_count == 3:
+                pinged.set()
             return True
 
+        client.whistle = AsyncMock(side_effect=whistle)
+        blocked = asyncio.Event()
         async def read_galleries(*, wake):
-            await ready.wait()
-            return []
+            await blocked.wait()
 
         self.api.get_galleries.side_effect = read_galleries
-        self.api.whistle.side_effect = keep_alive
-        with patch("custom_components.bloomin8_eink_canvas.api_client._SYNC_KEEPALIVE_SECONDS", 0.01):
-            self.assertEqual(await asyncio.wait_for(self.cache.async_refresh(), 1), 0)
-            count = self.api.whistle.await_count
-            await asyncio.sleep(0.03)
-            self.assertEqual(self.api.whistle.await_count, count)
+        sync = asyncio.create_task(self.cache.async_refresh(wake=False))
+        try:
+            await asyncio.wait_for(pinged.wait(), 1)
+        finally:
+            sync.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await sync
+        count = client.whistle.await_count
+        await asyncio.sleep(0.03)
+        self.assertEqual(client.whistle.await_count, count)
+        self.api.async_ensure_awake.assert_not_awaited()
+
+    async def test_short_sync_finishes_without_resetting_the_idle_timer(self):
+        now = time.monotonic()
+        client = self.setup_keepalive(120, now)
+        client.whistle = AsyncMock()
+        self.api.get_galleries.return_value = []
+        self.assertEqual(client._sync_keepalive_delay(now), 115)
+        self.assertEqual(client._sync_keepalive_delay(now + 115), 0)
+        await self.cache.async_refresh()
+        client.whistle.assert_not_awaited()
+        client.max_idle_seconds = -1
+        self.assertEqual(client._sync_keepalive_delay(now + 120), float("inf"))
 
     async def test_refresh_follows_all_pages_and_reuses_previews_after_restart(self):
         image = BytesIO()
