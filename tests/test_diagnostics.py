@@ -1,5 +1,7 @@
+import asyncio
+from contextlib import asynccontextmanager
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -19,7 +21,18 @@ class DiagnosticsTests(IsolatedAsyncioTestCase):
             "Morning": {"type": "time", "list": [{"time": "08:30:00"}], "time_offset": 3600},
         }.get
         self.api.async_log_files.return_value = ["2026-11-29.log"]
-        self.hass = Mock(data={diagnostics.DOMAIN: {"one": Mock(coordinator=self.coord, library=self.library, api_client=self.api)}})
+        self.contents = {"2026-11-29.log": b"boot\nssid=private network\nbattery=90\n"}
+
+        @asynccontextmanager
+        async def open_log(filename):
+            stream = asyncio.StreamReader()
+            body = self.contents.get(filename)
+            stream.feed_data(body or b"")
+            stream.feed_eof()
+            yield Mock(status=200 if body is not None else 404, content=stream)
+
+        self.api.async_open_log = Mock(side_effect=open_log)
+        self.hass = Mock(async_add_executor_job=AsyncMock(side_effect=lambda fn, *args: fn(*args)), data={diagnostics.DOMAIN: {"one": Mock(coordinator=self.coord, library=self.library, api_client=self.api)}})
 
     async def test_live_device_diagnostics(self):
         report = await diagnostics.async_get_device_diagnostics(self.hass, self.entry, Mock())
@@ -32,8 +45,22 @@ class DiagnosticsTests(IsolatedAsyncioTestCase):
         self.assertEqual(scheduled["times"], ["08:30:00"])
         self.assertEqual(report["playback"]["active_playlist"], "Trips")
         self.assertEqual(report["playback"]["active_photo"], self.info["image"])
-        self.assertEqual(report["log_files"], ["2026-11-29.log"])
+        self.assertEqual(report["log_files"], {"2026-11-29.log": {"status": "complete", "text": "boot\n[redacted]\nbattery=90\n"}})
         self.assertNotIn("private network", str(report))
+
+    async def test_log_errors_and_report_size_limit(self):
+        names = ["2026-11-29.log", "2026-11-28.log", "2026-11-27.log"]
+        self.api.async_log_files.return_value = names
+        self.contents = {names[1]: b"long log", names[2]: b"old"}
+        with patch.object(diagnostics, "_MAX_LOG_BYTES", 4):
+            logs = await diagnostics._async_collect_logs(self.hass, self.api)
+        self.assertEqual(logs, {
+            names[0]: {"status": "unavailable"},
+            names[1]: {"status": "truncated", "text": "long"},
+            names[2]: {"status": "size_limit"},
+        })
+        self.assertEqual(self.api.async_open_log.call_count, 2)
+        self.api.async_ensure_awake.assert_not_awaited()
 
     async def test_partial_and_unreachable_frame_use_labeled_cache(self):
         self.library.async_gallery_counts.side_effect = HomeAssistantError()

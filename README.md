@@ -27,19 +27,20 @@ See the [firmware requests](docs/firmware-requests.md) for proposed changes to t
 | Multi-frame controls | Send button presses, settings changes, and media commands to the selected frame. [#40][pr40] |
 | Entity categories | Put Sleep, Whistle, and Clear Screen under Configuration. Put Battery, Storage, and Current Image under Diagnostics. [#41][pr41] |
 
-### Further changes in the fork
+### Features we want to upstream
 
 | Area | What changes for users |
 | --- | --- |
 | Setup and options | Choose a nearby frame, configure its Wi-Fi over Bluetooth, and turn off its wake and sleep sounds. During Wi-Fi setup, Home Assistant can install the default ripple when BLOOMIN8 supplies one for the exact screen model. Adjust image orientation, fill, and background color in the integration options. |
-| Admin Library | The **BLOOMIN8** sidebar panel appears automatically for administrators. Use it to manage galleries, preview and crop photos, send them to the frame, and drag playlist photos into order. From any photo preview, choose **Add to playlist** to append it to a local playlist. In a playlist preview, **Play from this photo** starts the playlist and advances to the selected photo. **Now showing** updates when the frame reports its final photo. |
+| Admin Library | Manage galleries, upload and crop photos, edit local playlists, and play from a selected photo in the **BLOOMIN8** sidebar panel. |
 | Media browser | Browse frame galleries and local playlists, play an entire playlist or a single photo, and send a still from a Home Assistant camera or image entity. |
 | Library cache | Browse saved photos and playlists and see dashboard artwork while the frame sleeps. Confirm **Refresh library** to wake the frame if needed. The sync checks for external changes and reuses previews already saved. |
 | Image uploads | Pick Home Assistant media, attach a file, or supply a URL. The Library converts HEIC and Live Photo stills in the browser. Home Assistant uses the resolution reported by the selected frame and fits the JPEG to its upload limit. |
 | Device identity | The Bluetooth address identifies the frame across IP changes. Existing device and entity registrations migrate in place. [Related PR #31][pr31] |
 | Bluetooth wake and presence | **Wake** keeps an online frame awake or wakes it over Bluetooth and waits for Wi-Fi. The Connectivity sensor can use Bluetooth sightings, including from a proxy added after IP setup. [Related PR #30][pr30] |
-| Power saving | Open **Battery optimizations** from the Library menu to shorten the idle timeout or review playlists with frequent photo changes. Green checks mark a short idle timeout, a single photo, or an active playlist with long intervals. A long sync extends the wake time shortly before the idle timer expires. Entities share one set of readings. Home Assistant shows cached readings at startup, checks Wi-Fi in the background, and refreshes after display actions and scheduled image pulls. |
+| Power saving | Review idle time and playlist intervals in **Battery optimizations**. Long syncs send a keep-alive near the idle deadline. Sleep and post-action status checks use Wi-Fi only. |
 | Frame firmware | Home Assistant checks the BLOOMIN8 release catalog daily without waking the frame. The device page shows the installed and latest listed versions for 7.3-, 10-, 13.3-, and 28.5-inch frames. The screen model selects the correct release track, including the two 13.3-inch generations. Use the BLOOMIN8 app for installation. |
+| Downloadable diagnostics | Get the frame logs, photo and playlist counts, per-playlist timing, and the active playlist and photo in one Home Assistant diagnostics report. |
 | Device information | Find firmware and hardware details on the device page, free storage in MB under Diagnostics, and the current image in the media player’s title. |
 | Automation controls | Use the frame’s buttons for device commands, select entities for sleep and wake settings, and the media player’s **Next** action during local playlist or gallery playback. See the [changelog](CHANGELOG.md) for replacements for removed actions and sensors. |
 
@@ -68,7 +69,7 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
 
 ## Troubleshooting (When Things Go Wrong)
 
-Choose **Download diagnostics** on the integration entry or frame device page. This can wake the frame. The JSON report includes gallery photo counts, playlist item counts and timing, the active playlist and photo, and available log filenames. Each section identifies live or cached data when the frame is unreachable. To save an original log, open the BLOOMIN8 Library and choose **⋯ → Frame logs… → List log files**, then select a filename. Frame logs can contain network details. Review them before sharing.
+Choose **Download diagnostics** on the integration entry or frame device page. This can wake the frame. The JSON report includes log text under each filename, newest files first, up to 8 MiB in total. The report marks files it could only partly read or could not collect. Lines containing recognized credential or Wi-Fi name fields are redacted. Review the remaining text for network details before sharing.
 
 **Canvas not responding?**
 

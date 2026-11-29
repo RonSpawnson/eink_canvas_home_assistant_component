@@ -8,7 +8,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 ## [Unreleased]
 
 ### Diagnostics
-- Download current frame and library diagnostics from Home Assistant. Download individual device log files from the Library.
+- Download current frame and library diagnostics with the frame’s log text in the same JSON file.
 
 ### Wake behavior
 - Sleep and post-action status checks use Wi-Fi only. Concurrent first opens share the library index. Automatic playlist refresh attempts run at most once per day. Background preview work contacts the frame only when previews are missing.

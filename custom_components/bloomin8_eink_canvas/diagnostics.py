@@ -1,5 +1,7 @@
 """Diagnostics for a local BLOOMIN8 frame."""
 
+import asyncio
+import re
 from typing import Any
 
 import aiohttp
@@ -8,8 +10,54 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from . import EinkCanvasConfigEntry
+from .api_client import EinkCanvasApiClient, keep_awake_during_sync
 from .const import DOMAIN
 from .library import is_path_segment
+
+
+# Home Assistant builds the diagnostics JSON in memory.
+_MAX_LOG_BYTES = 8 * 1024 * 1024
+_SENSITIVE_LINE = re.compile(r"password|passwd|passphrase|psk[ =:]|token|authorization|api[_-]?key|secret|ssid", re.I)
+
+
+def _log_text(data: bytes) -> str:
+    return "".join(
+        "[redacted]\n" if _SENSITIVE_LINE.search(line) else line
+        for line in data.decode("utf-8", errors="replace").splitlines(keepends=True)
+    )
+
+
+async def _async_collect_logs(hass: HomeAssistant, api: EinkCanvasApiClient) -> dict[str, dict]:
+    names = await api.async_log_files()
+    logs = {}
+    remaining = _MAX_LOG_BYTES
+    if not names:
+        return logs
+    async with keep_awake_during_sync(api):
+        for name in names:
+            if not remaining:
+                logs[name] = {"status": "size_limit"}
+                continue
+            try:
+                async with api.async_open_log(name) as response:
+                    if response.status != 200:
+                        logs[name] = {"status": "unavailable"}
+                        continue
+                    try:
+                        data = await response.content.readexactly(remaining + 1)
+                    except asyncio.IncompleteReadError as err:
+                        data = err.partial
+            except (aiohttp.ClientError, TimeoutError):
+                logs[name] = {"status": "unavailable"}
+                continue
+            truncated = len(data) > remaining
+            data = data[:remaining]
+            remaining -= len(data)
+            logs[name] = {
+                "status": "truncated" if truncated else "complete",
+                "text": await hass.async_add_executor_job(_log_text, data),
+            }
+    return logs
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> dict[str, Any]:
@@ -38,7 +86,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: EinkCan
         except HomeAssistantError:
             pass
         try:
-            logs = await runtime.api_client.async_log_files()
+            logs = await _async_collect_logs(hass, runtime.api_client)
         except (aiohttp.ClientError, TimeoutError, ValueError, HomeAssistantError):
             pass
 
