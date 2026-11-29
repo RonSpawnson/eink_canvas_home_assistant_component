@@ -55,6 +55,7 @@ _LOGGER = logging.getLogger(__name__)
 _BLE_AUTO_WAKE_COOLDOWN_SECONDS = 5
 _BLE_POST_WAKE_SETTLE_SECONDS = 0.5
 _HTTP_ONLINE_POLL_INTERVAL_SECONDS = 1.0
+LOG_FILENAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.log")
 _DEFAULT_RIPPLE_URL = "https://einkshot-349134901638.us-central1.run.app/ripples/default"
 _MAX_RIPPLE_BYTES = 16 * 1024 * 1024
 
@@ -454,6 +455,26 @@ class EinkCanvasApiClient:
             _LOGGER.debug("Error getting status (details)", exc_info=err)
             return None
 
+    async def async_log_files(self) -> list[str]:
+        async with self._session.get(
+            f"http://{self._host}/log/list", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10),
+        ) as response:
+            if response.status != 200:
+                raise HomeAssistantError("The frame could not list its logs.")
+            files = await response.json(content_type=None)
+        if not isinstance(files, list):
+            raise HomeAssistantError("The frame returned an invalid log list.")
+        return sorted({name for name in files if isinstance(name, str) and LOG_FILENAME.fullmatch(name)}, reverse=True)
+
+    @asynccontextmanager
+    async def async_open_log(self, filename: str) -> AsyncIterator[aiohttp.ClientResponse]:
+        if not LOG_FILENAME.fullmatch(filename):
+            raise ValueError("Invalid frame log filename")
+        async with self._session.get(
+            f"http://{self._host}/log/{filename}", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60),
+        ) as response:
+            yield response
+
     async def get_next_pull_wake(self) -> int | None:
         """Return the next scheduled pull epoch, zero if disabled, or None on failure."""
         try:
@@ -634,7 +655,6 @@ class EinkCanvasApiClient:
     async def sleep(self) -> bool:
         """Put device to sleep."""
         try:
-            await self.async_ensure_awake()
             async with async_timeout.timeout(10):
                 async with self._session.post(
                     f"http://{self._host}{ENDPOINT_SLEEP}"

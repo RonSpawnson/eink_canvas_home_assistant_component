@@ -236,6 +236,12 @@ class FrameLibraryTests(IsolatedAsyncioTestCase):
         self.assertTrue(await self.cache.async_refresh_preview(path))
         self.api.get_image_bytes.assert_awaited_once_with(path, wake=False, check_reachable=False)
 
+    async def test_completed_previews_skip_frame_contact_and_keepalive(self):
+        self.cache.galleries = {"travel": {"a.jpg": {"preview": "saved"}}}
+        self.assertEqual(await self.cache.async_cache_missing_previews(), 0)
+        self.assertEqual(self.api.mock_calls, [])
+        self.store.async_save.assert_not_awaited()
+
     async def test_automatic_library_reads_leave_sleeping_frame_asleep(self):
         path = "/gallerys/default/photo.jpg"
         self.cache.galleries = {"default": {"photo.jpg": {}}}

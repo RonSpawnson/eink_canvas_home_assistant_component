@@ -93,7 +93,7 @@ class EinkSleepButton(EinkBaseButton):
     async def async_press(self) -> None:
         """Handle the button press."""
         if not await self._config_entry.runtime_data.api_client.sleep():
-            raise HomeAssistantError("Frame sleep command failed")
+            raise HomeAssistantError("Could not send Sleep over Wi-Fi. The frame may already be asleep.")
 
 
 class EinkRebootButton(EinkBaseButton):

@@ -110,6 +110,7 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         api.get_playlists.assert_awaited_once()
 
         coord._playlists_updated_at -= 24 * 60 * 60
+        coord._playlists_last_attempt -= 24 * 60 * 60
         api.get_playlists.return_value = None
         await coord._async_update_data()
         self.assertEqual(await coord.async_list_playlists(use_cache=True), summaries)
@@ -125,6 +126,10 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         restored._api.get_playlists.assert_not_awaited()
         restored._api.get_playlist.assert_not_awaited()
 
+        await coord._async_update_data()
+        self.assertEqual(api.get_playlists.await_count, 2)
+        self.assertEqual(restored._playlists_last_attempt, coord._playlists_last_attempt)
+        coord._playlists_last_attempt -= 24 * 60 * 60
         api.get_playlists.return_value = [{"name": "Travel", "time": 124}]
         updated = {**playlist, "list": [{"name": "/gallerys/travel/photo.jpg", "duration": 10800}]}
         api.get_playlist.return_value = updated
@@ -134,6 +139,7 @@ class WakeScheduleTests(IsolatedAsyncioTestCase):
         api.get_playlist.assert_awaited_with("Travel", wake=False)
 
         coord._playlists_updated_at -= 24 * 60 * 60
+        coord._playlists_last_attempt -= 24 * 60 * 60
         api.get_playlists.return_value = []
         await coord._async_update_data()
         self.assertEqual(await coord.async_list_playlists(use_cache=True), [])

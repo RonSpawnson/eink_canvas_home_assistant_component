@@ -7,6 +7,12 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Diagnostics
+- Download current frame and library diagnostics from Home Assistant. Download individual device log files from the Library.
+
+### Wake behavior
+- Sleep and post-action status checks use Wi-Fi only. Concurrent first opens share the library index. Automatic playlist refresh attempts run at most once per day. Background preview work contacts the frame only when previews are missing.
+
 ### Playlists
 - Add a photo to a local playlist from its Library or playlist preview. Time-of-day playlists ask when to show it.
 

@@ -91,10 +91,16 @@ class RuntimeData:
                         eager_start=False,
                     )
 
-    async def async_refresh_library(self, *, wake: bool = True) -> int:
+    async def async_refresh_library(self, *, wake: bool = True, initial: bool = False) -> int:
         if self.library is None:
             raise HomeAssistantError("Frame library is unavailable.")
         async with self._library_sync_lock:
+            if initial and self.library.synced:
+                if not self.coordinator.playlists_cached:
+                    if wake and not await self.api_client.async_ensure_awake():
+                        raise HomeAssistantError("The frame is asleep or unreachable.")
+                    await self.coordinator.async_refresh_playlists()
+                return await self.library.async_cache_missing_previews()
             missing = await self.library.async_refresh(wake=wake)
             await self.coordinator.async_refresh_playlists()
             return missing
@@ -741,7 +747,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 )
                 if uploaded_path:
                     _LOGGER.debug(f"Uploaded image from URL to {uploaded_path}")
-                    await runtime_data.coordinator.async_refresh_frame()
+                    await runtime_data.coordinator.async_request_refresh()
                 else:
                     _LOGGER.error("Frame rejected the image upload")
             except Exception as err:
@@ -858,7 +864,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 )
                 if uploaded_path:
                     _LOGGER.debug(f"Uploaded image data to {uploaded_path}")
-                    await runtime_data.coordinator.async_refresh_frame()
+                    await runtime_data.coordinator.async_request_refresh()
                 else:
                     _LOGGER.error(f"Upload failed for image data: {safe_filename}")
             except Exception as err:

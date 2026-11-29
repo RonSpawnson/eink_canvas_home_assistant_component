@@ -4,12 +4,15 @@ from io import BytesIO
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
 from aiohttp.web_request import FileField
 from PIL import Image
 
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 
 from custom_components.bloomin8_eink_canvas import panel
+from custom_components.bloomin8_eink_canvas.api_client import EinkCanvasApiClient
 
 
 class LibraryPanelTests(IsolatedAsyncioTestCase):
@@ -27,7 +30,7 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         with patch.object(panel.websocket_api, "async_register_command") as register:
             await panel.async_setup_panel(self.hass)
         self.assertEqual(register.call_count, 6)
-        self.hass.http.register_view.assert_called_once_with(panel.PanelImageUploadView)
+        self.assertEqual([c.args[0] for c in self.hass.http.register_view.call_args_list], [panel.PanelImageUploadView, panel.FrameLogsView])
         with (
             patch.object(panel.frontend, "async_panel_exists", side_effect=[False, True]),
             patch.object(panel.panel_custom, "async_register_panel") as show,
@@ -180,6 +183,44 @@ class LibraryPanelTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HomeAssistantError, "could not save playlist"):
             await handler(self.hass, self.connection, message)
         other_api.put_playlist.assert_not_called()
+
+    async def test_admin_can_list_and_download_individual_frame_logs(self):
+        frame = web.Application()
+        body = b"frame log line\n" * 8000
+        name = "2026-11-29.log"
+
+        async def files(_request):
+            return web.json_response([name, "../anything", "2026-11-28.log"])
+
+        async def log(_request):
+            return web.Response(body=body)
+
+        frame.router.add_get("/log/list", files)
+        frame.router.add_get("/log/" + name, log)
+        async with TestServer(frame) as device, ClientSession() as session:
+            api = object.__new__(EinkCanvasApiClient)
+            api._host = device.make_url("/").authority
+            api._session = session
+            api.async_ensure_awake = AsyncMock(return_value=True)
+            self.runtime.api_client = api
+            app = web.Application()
+            app[panel.KEY_HASS] = self.hass
+            view = panel.FrameLogsView()
+
+            async def handler(request):
+                return await unwrap(view.get)(view, request, "one", request.match_info.get("filename"))
+
+            app.router.add_get("/logs", handler)
+            app.router.add_get("/logs/{filename}", handler)
+            async with TestServer(app) as server:
+                async with session.get(server.make_url("/logs")) as response:
+                    self.assertEqual(await response.json(), [name, "2026-11-28.log"])
+                async with session.get(server.make_url("/logs/" + name)) as response:
+                    self.assertIn(name, response.headers["Content-Disposition"])
+                    self.assertEqual(await response.read(), body)
+                async with session.get(server.make_url("/logs/invalid")) as response:
+                    self.assertEqual(response.status, 404)
+                self.assertEqual(api.async_ensure_awake.await_count, 2)
 
     async def test_upload_uses_existing_frame_image_processing(self):
         entry = Mock(entry_id="one", options={panel.CONF_CONTAIN_COLOR: "#000000"})

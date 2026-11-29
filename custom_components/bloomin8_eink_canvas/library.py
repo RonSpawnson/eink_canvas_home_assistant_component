@@ -169,6 +169,21 @@ class FrameLibrary:
             else:
                 return images
 
+    async def _async_read_index(self) -> dict[str, dict[str, dict]]:
+        galleries = await self._api.get_galleries(wake=False)
+        if galleries is None:
+            raise HomeAssistantError("Could not read the frame's galleries.")
+        return {
+            gallery["name"]: await self._async_read_gallery(gallery["name"])
+            for gallery in galleries
+            if isinstance(gallery, dict) and is_path_segment(gallery.get("name"))
+        }
+
+    async def async_gallery_counts(self) -> dict[str, int]:
+        async with self._lock, keep_awake_during_sync(self._api):
+            index = await self._async_read_index()
+            return {name: len(images) for name, images in index.items()}
+
     async def async_refresh(self, *, cache_previews: bool = True, wake: bool = True) -> int:
         """Fetch all gallery pages and save new or changed previews."""
         async with self._lock:
@@ -176,14 +191,7 @@ class FrameLibrary:
             if not reachable:
                 raise HomeAssistantError("The frame is asleep or unreachable.")
             async with keep_awake_during_sync(self._api):
-                galleries = await self._api.get_galleries(wake=False)
-                if galleries is None:
-                    raise HomeAssistantError("Could not read the frame's galleries.")
-                updated = {
-                    gallery["name"]: await self._async_read_gallery(gallery["name"])
-                    for gallery in galleries
-                    if isinstance(gallery, dict) and is_path_segment(gallery.get("name"))
-                }
+                updated = await self._async_read_index()
                 preview_keys = await self._hass.async_add_executor_job(
                     lambda: {path.stem for path in self._directory.glob("*.jpg")}
                 )
@@ -202,27 +210,35 @@ class FrameLibrary:
                             for field in ("size", "time"):
                                 if image[field] is None:
                                     image[field] = old.get(field)
-                missing = await self._async_fill_previews(updated) if cache_previews else 0
+                missing = await self._async_fill_previews(self._missing_previews(updated)) if cache_previews else 0
                 self.galleries = updated
                 self._gallery_titles = {name: title for name, title in self._gallery_titles.items() if name in updated}
                 self.synced = True
                 await self._async_save()
                 return missing
 
-    async def async_cache_missing_previews(self) -> None:
+    async def async_cache_missing_previews(self) -> int:
         async with self._lock:
-            if await self._api.async_is_reachable():
-                async with keep_awake_during_sync(self._api):
-                    await self._async_fill_previews(self.galleries)
-                await self._async_save()
+            pending = self._missing_previews(self.galleries)
+            if not pending:
+                return 0
+            if not await self._api.async_is_reachable():
+                return len(pending)
+            async with keep_awake_during_sync(self._api):
+                missing = await self._async_fill_previews(pending)
+            await self._async_save()
+            return missing
 
-    async def _async_fill_previews(self, galleries: dict[str, dict[str, dict]]) -> int:
-        pending = [
+    @staticmethod
+    def _missing_previews(galleries: dict[str, dict[str, dict]]) -> list[tuple[str, dict]]:
+        return [
             (f"/gallerys/{gallery}/{name}", image)
             for gallery, images in galleries.items()
             for name, image in images.items()
             if not image.get("preview")
         ]
+
+    async def _async_fill_previews(self, pending: list[tuple[str, dict]]) -> int:
         missing = 0
         for start in range(0, len(pending), _PREVIEW_BATCH_SIZE):
             results = await asyncio.gather(*(

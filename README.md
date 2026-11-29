@@ -68,6 +68,8 @@ Playing a photo from Home Assistant Media uploads it and requests display in the
 
 ## Troubleshooting (When Things Go Wrong)
 
+Choose **Download diagnostics** on the integration entry or frame device page. This can wake the frame. The JSON report includes gallery photo counts, playlist item counts and timing, the active playlist and photo, and available log filenames. Each section identifies live or cached data when the frame is unreachable. To save an original log, open the BLOOMIN8 Library and choose **⋯ → Frame logs… → List log files**, then select a filename. Frame logs can contain network details. Review them before sharing.
+
 **Canvas not responding?**
 
   * Are HA and the canvas on the same network? No VLAN weirdness?

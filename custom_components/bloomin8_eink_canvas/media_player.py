@@ -253,14 +253,6 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
             # Add log
             _LOGGER.debug(f"Playing media: {media_id}")
 
-            # Ensure we have screen resolution
-            if self._screen_width is None or self._screen_height is None:
-                await runtime_data.coordinator.async_refresh_frame()
-
-            if self._screen_width is None or self._screen_height is None:
-                _LOGGER.error("Failed to detect screen resolution")
-                return
-
             # Guard clause: Handle gallery images directly
             if media_id.startswith("/gallerys/"):
                 success = await api_client.show_image(media_id)
@@ -268,7 +260,15 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
                     _LOGGER.debug(f"Successfully displayed image via /show API: {media_id}")
                 else:
                     _LOGGER.error(f"Failed to show image: {media_id}")
+                await runtime_data.coordinator.async_request_refresh()
+                return
+
+            # Ensure we have screen resolution
+            if self._screen_width is None or self._screen_height is None:
                 await runtime_data.coordinator.async_refresh_frame()
+
+            if self._screen_width is None or self._screen_height is None:
+                _LOGGER.error("Failed to detect screen resolution")
                 return
 
             # Handle external images - upload and show

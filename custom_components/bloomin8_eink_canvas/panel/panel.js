@@ -62,6 +62,7 @@ class Bloomin8LibraryPanel extends LitElement {
     _gallery: { state: true },
     _managedGallery: { state: true },
     _libraryImages: { state: true },
+    _logFiles: { state: true },
     _previewImage: { state: true },
     _playlistChoices: { state: true },
     _playlistTarget: { state: true },
@@ -761,6 +762,22 @@ class Bloomin8LibraryPanel extends LitElement {
     }, button);
   }
 
+  async _frameLogs(filename) {
+    const path = `/api/${DOMAIN}/${encodeURIComponent(this._frameId)}/logs`;
+    const response = await this._hass.fetchWithAuth(filename ? `${path}/${encodeURIComponent(filename)}` : path);
+    if (!response.ok) throw new Error(await response.text() || "Could not read the frame logs.");
+    if (!filename) {
+      this._logFiles = await response.json();
+      return;
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
   _refresh() {
     if (window.confirm("Refresh the library? This can wake the frame and use battery while it syncs photos and playlists.")) {
       this._run(() => this._syncLibrary());
@@ -772,7 +789,7 @@ class Bloomin8LibraryPanel extends LitElement {
     try {
       let result;
       try {
-        result = await this._call("library/refresh");
+        result = await this._call("library/refresh", { initial });
         this._frames = this._frames.map((frame) => frame.id === this._frameId
           ? { ...frame, library_synced: true }
           : frame);
@@ -974,6 +991,12 @@ class Bloomin8LibraryPanel extends LitElement {
                     event.currentTarget.closest("details").open = false;
                     this._refresh();
                   }}>Refresh library</button>
+                  <button type="button" class="button button-ghost" ?disabled=${this._busy} @click=${(event) => {
+                    event.currentTarget.closest("details").open = false;
+                    this._logFiles = undefined;
+                    this._error = "";
+                    this._openSection("logs");
+                  }}>Frame logs…</button>
                   ${this._gallery ? html`
                     <button type="button" class="button button-ghost" ?disabled=${this._busy || this._deleting}
                       @click=${(event) => {
@@ -1007,6 +1030,15 @@ class Bloomin8LibraryPanel extends LitElement {
   }
 
   _renderSection() {
+    if (this._section === "logs") return html`
+      ${this._dialogHeading("Frame logs")}
+      <p>Read log files from this frame. Listing or downloading logs can wake it.</p>
+      <button type="button" class="button" ?disabled=${this._busy}
+        @click=${(event) => this._run(() => this._frameLogs(), event.currentTarget)}>List log files</button>
+      ${this._logFiles?.length === 0 ? html`<p>No log files on this frame.</p>` : nothing}
+      <div class="collections">${this._logFiles?.map((filename) => html`
+        <button type="button" class="button" ?disabled=${this._busy} aria-label=${"Download " + filename}
+          @click=${(event) => this._run(() => this._frameLogs(filename), event.currentTarget)}>${filename}</button>`)}</div>`;
     if (this._section === "battery") return this._renderBatteryOptions();
     if (this._section === "manage-galleries") return this._renderGalleryManager();
     if (this._adding) return this._renderPicker();

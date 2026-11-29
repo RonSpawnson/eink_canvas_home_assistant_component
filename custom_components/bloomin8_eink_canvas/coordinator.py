@@ -73,6 +73,7 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
         self._last_successful_update: datetime | None = None
         self._playlists: dict[str, dict[str, Any]] | None = None
         self._playlist_details: dict[str, dict[str, Any]] = {}
+        self._playlists_last_attempt = 0.0
         self._playlists_updated_at = 0.0
         self._playlist_lock = asyncio.Lock()
 
@@ -121,6 +122,7 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             playlist_cache = cached.pop("_playlist_cache", {})
             self._playlists = playlist_cache.get("summaries")
             self._playlist_details = playlist_cache.get("details", {})
+            self._playlists_last_attempt = playlist_cache.get("last_attempt", 0.0)
             self._playlists_updated_at = playlist_cache.get("updated_at", 0.0)
             # Extract and restore the timestamp if present.
             if "_last_update_iso" in cached:
@@ -143,6 +145,7 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
                 "summaries": self._playlists,
                 "details": self._playlist_details,
                 "updated_at": self._playlists_updated_at,
+                "last_attempt": self._playlists_last_attempt,
             },
         }
         if self._last_successful_update is not None:
@@ -304,7 +307,7 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
         super().async_set_updated_data(data)
         self._store.async_delay_save(self._cache_contents, 1)
 
-    async def _read_frame(self, *, wake: bool) -> dict[str, Any] | None:
+    async def _read_frame(self, *, wake: bool, refresh_playlists: bool = True) -> dict[str, Any] | None:
         data = await self._api.get_device_info(wake=wake)
         self.last_contact_success = data is not None
         if data is not None:
@@ -313,9 +316,12 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
             if when is not None:
                 self._schedule_wake(when)
             if (
-                time.time() - self._playlists_updated_at >= _PLAYLIST_CACHE_TTL
+                refresh_playlists
+                and time.time() - max(self._playlists_last_attempt, self._playlists_updated_at) >= _PLAYLIST_CACHE_TTL
                 and not self._playlist_lock.locked()
             ):
+                self._playlists_last_attempt = time.time()
+                self._store.async_delay_save(self._cache_contents, 1)
                 if self.playlists_cached:
                     try:
                         await self.async_refresh_playlists()
@@ -325,9 +331,9 @@ class EinkCanvasDeviceInfoCoordinator(DataUpdateCoordinator[dict[str, Any] | Non
                     await self.async_list_playlists(wake=False)
         return data
 
-    async def async_refresh_frame(self) -> dict[str, Any] | None:
+    async def async_refresh_frame(self, *, refresh_playlists: bool = True) -> dict[str, Any] | None:
         """Fetch and publish a user-requested snapshot, waking the frame if needed."""
-        data = await self._read_frame(wake=True)
+        data = await self._read_frame(wake=True, refresh_playlists=refresh_playlists)
         if data is not None:
             self.async_set_updated_data(data)
         else:

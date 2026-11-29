@@ -408,6 +408,42 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         api.async_ensure_awake.assert_not_awaited()
         coordinator.async_refresh_playlists.assert_awaited_once_with()
 
+    async def test_sleep_and_gallery_status_never_issue_a_second_wake(self):
+        api = object.__new__(api_client.EinkCanvasApiClient)
+        api._host = "frame"
+        api._session = MagicMock()
+        api._session.post.return_value.__aenter__.return_value.status = 200
+        api.async_ensure_awake = AsyncMock()
+        self.assertTrue(await api.sleep())
+        api.async_ensure_awake.assert_not_awaited()
+
+        coordinator = Mock(data={}, async_request_refresh=AsyncMock(), async_refresh_frame=AsyncMock())
+        api.show_image = AsyncMock(return_value=True)
+        entry = Mock()
+        entry.runtime_data.api_client = api
+        entry.runtime_data.coordinator = coordinator
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "Frame")
+        await player.async_play_media("image", "/gallerys/default/test.jpg")
+        api.show_image.assert_awaited_once_with("/gallerys/default/test.jpg")
+        coordinator.async_refresh_frame.assert_not_awaited()
+        coordinator.async_request_refresh.assert_awaited_once()
+
+    async def test_queued_initial_panel_refresh_reuses_the_media_browser_index(self):
+        api = AsyncMock()
+        cache = Mock(synced=False, async_refresh=AsyncMock(), async_cache_missing_previews=AsyncMock(return_value=0))
+        coordinator = Mock(playlists_cached=False, async_refresh_playlists=AsyncMock())
+        runtime = integration.RuntimeData("frame", api, coordinator, library=cache)
+        async with runtime._library_sync_lock:
+            task = asyncio.create_task(runtime.async_refresh_library(initial=True))
+            await asyncio.sleep(0)
+            cache.synced = coordinator.playlists_cached = True
+        self.assertEqual(await task, 0)
+        cache.async_refresh.assert_not_awaited()
+        coordinator.async_refresh_playlists.assert_not_awaited()
+        api.async_ensure_awake.assert_not_awaited()
+        await runtime.async_refresh_library()
+        cache.async_refresh.assert_awaited_once_with(wake=True)
+
     def test_upload_resolution_uses_the_frame_dimensions(self):
         for width, height in ((480, 800), (1200, 1600), (2160, 3060), (600, 1024)):
             for w, h in ((width, height), (height, width)):
@@ -475,7 +511,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         hass.async_add_executor_job = AsyncMock(side_effect=lambda fn: fn())
         api = AsyncMock()
         entry = Mock(entry_id="frame", options={})
-        coordinator = Mock(data={"width": 1200}, async_refresh_frame=AsyncMock())
+        coordinator = Mock(data={"width": 1200}, async_request_refresh=AsyncMock(), async_refresh_frame=AsyncMock())
         hass.config_entries.async_entries.return_value = [entry]
         hass.data = {integration.DOMAIN: {"frame": Mock(
             api_client=api, coordinator=coordinator, library=Mock(async_upload_image=api.upload_image),
@@ -515,6 +551,8 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             await handler(Mock(data=data))
             resolve.assert_not_awaited()
 
+        self.assertEqual(coordinator.async_request_refresh.await_count, 2)
+        coordinator.async_refresh_frame.assert_not_awaited()
         self.assertEqual(api.upload_image.await_count, 2)
         for upload in api.upload_image.await_args_list:
             with Image.open(BytesIO(upload.args[0])) as jpeg:

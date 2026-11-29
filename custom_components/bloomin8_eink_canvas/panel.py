@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 from aiohttp.web_request import FileField
 import voluptuous as vol
@@ -18,6 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.hass_dict import HassKey
 
 from . import RuntimeData, _sanitize_filename, _portrait_resolution, _to_jpeg_bytes
+from .api_client import LOG_FILENAME
 from .const import (
     CONF_CONTAIN_COLOR,
     CONF_FILL_MODE,
@@ -84,6 +86,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
     )
     hass.data[_MODULE_URL] = f"{_ASSET_URL}/panel.js?v={revision}"
     hass.http.register_view(PanelImageUploadView)
+    hass.http.register_view(FrameLogsView)
     for command in (_ws_frames, _ws_galleries, _ws_playlists, _ws_refresh, _ws_preview, _ws_update):
         websocket_api.async_register_command(hass, command)
 
@@ -281,13 +284,14 @@ async def _ws_playlists(
 @websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/library/refresh", **_ENTRY, vol.Optional("wake", default=True): bool,
+    vol.Optional("initial", default=False): bool,
 })
 @websocket_api.async_response
 async def _ws_refresh(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     runtime = _frame(hass, msg["entry_id"])
-    missing_previews = await runtime.async_refresh_library(wake=msg.get("wake", True))
+    missing_previews = await runtime.async_refresh_library(wake=msg.get("wake", True), initial=msg.get("initial", False))
     connection.send_result(msg["id"], {"missing_previews": missing_previews})
 
 
@@ -406,6 +410,49 @@ async def _ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnec
     if operation in ("show_image", "show_playlist", "next"):
         await runtime.coordinator.async_request_refresh()
     connection.send_result(msg["id"])
+
+
+class FrameLogsView(HomeAssistantView):
+    url = f"/api/{DOMAIN}/{{entry_id}}/logs"
+    extra_urls = [f"{url}/{{filename}}"]
+    name = f"api:{DOMAIN}:logs"
+
+    @require_admin
+    async def get(self, request: web.Request, entry_id: str, filename: str | None = None) -> web.StreamResponse:
+        runtime = request.app[KEY_HASS].data.get(DOMAIN, {}).get(entry_id)
+        if runtime is None or (filename is not None and not LOG_FILENAME.fullmatch(filename)):
+            raise web.HTTPNotFound()
+        api = runtime.api_client
+        if not await api.async_ensure_awake():
+            raise web.HTTPServiceUnavailable(text="Could not reach the frame to read its logs.")
+
+        if filename is None:
+            try:
+                return web.json_response(await api.async_log_files())
+            except (aiohttp.ClientError, TimeoutError, ValueError, HomeAssistantError) as err:
+                raise web.HTTPBadGateway(text="Could not list the logs on this frame.") from err
+
+        download = web.StreamResponse(headers={
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        })
+        try:
+            async with api.async_open_log(filename) as source:
+                if source.status == 404:
+                    raise web.HTTPNotFound(text="This log is no longer on the frame.")
+                if source.status != 200:
+                    raise web.HTTPBadGateway(text="The frame could not read this log.")
+                await download.prepare(request)
+                async for chunk in source.content.iter_chunked(65536):
+                    await download.write(chunk)
+        except (aiohttp.ClientError, TimeoutError) as err:
+            if download.prepared:
+                # An incomplete file must not look like a successful download.
+                raise
+            raise web.HTTPBadGateway(text="Could not download the frame log.") from err
+        await download.write_eof()
+        return download
 
 
 class PanelImageUploadView(HomeAssistantView):
