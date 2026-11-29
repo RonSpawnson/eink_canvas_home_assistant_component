@@ -101,6 +101,18 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         await api.async_install_default_ripple(model)
         session.put.assert_not_called()
 
+    def test_cached_photo_and_active_playlist(self):
+        coordinator = Mock(data={})
+        entry = Mock()
+        player = EinkDisplayMediaPlayer(coordinator, Mock(), entry, "Frame")
+        self.assertIsNone(player.media_content_id)
+        self.assertIsNone(player.media_playlist)
+        path = "/gallerys/Trips/photo.jpg"
+        for mode, expected in ((2, "Travel"), ("2", "Travel"), (1, None), (0, None)):
+            coordinator.data = {"image": path, "playlist": "Travel", "play_type": mode}
+            self.assertEqual(player.media_content_id, path)
+            self.assertEqual(player.media_playlist, expected)
+
     async def test_buttons_and_next_use_entity_client(self):
         for host in ("first", "second"):
             hass = Mock()
@@ -117,11 +129,11 @@ class FrameControlTests(IsolatedAsyncioTestCase):
             add = Mock()
             await button.async_setup_entry(hass, entry, add)
             buttons = {entity.name: entity for entity in add.call_args.args[0]}
-            self.assertNotIn("Wake (Bluetooth)", buttons)
+            self.assertIn("Wake", buttons)
+            self.assertNotIn("Whistle", buttons)
             for name, method in (
                 ("Sleep", "sleep"),
                 ("Reboot", "reboot"),
-                ("Whistle", "whistle"),
                 ("Clear Screen", "clear_screen"),
             ):
                 await buttons[name].async_press()
@@ -155,7 +167,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         with patch.object(button.er, "async_get", return_value=registry):
             await button.async_setup_entry(Mock(), entry, add)
 
-        wake = next(entity for entity in add.call_args.args[0] if entity.name == "Wake (Bluetooth)")
+        wake = next(entity for entity in add.call_args.args[0] if entity.name == "Wake")
         self.assertEqual(wake.entity_category, button.EntityCategory.CONFIG)
         self.assertEqual(wake.unique_id, f"eink_display_{mac}_bt_wake")
         registry.async_get_or_create.assert_called_once_with(
@@ -165,23 +177,40 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         ensure_awake = entry.runtime_data.api_client.async_ensure_awake
         ensure_awake.side_effect = [True, False]
         await wake.async_press()
-        ensure_awake.assert_awaited_once_with(force_ble=True)
-        with self.assertRaisesRegex(HomeAssistantError, "did not become reachable"):
+        ensure_awake.assert_awaited_once_with(force_ble=True, keep_alive=True)
+        with self.assertRaisesRegex(HomeAssistantError, "Could not wake"):
             await wake.async_press()
+
+    async def test_wake_keeps_an_online_frame_awake_without_bluetooth(self):
+        with patch.object(api_client, "async_get_clientsession"):
+            client = api_client.EinkCanvasApiClient(Mock(), "frame.local")
+        with (
+            patch.object(client, "async_is_reachable", return_value=True),
+            patch.object(client, "whistle", return_value=True) as whistle,
+            patch.object(api_client, "async_ble_wake") as wake,
+        ):
+            self.assertTrue(await client.async_ensure_awake(force_ble=True, keep_alive=True))
+        whistle.assert_awaited_once_with()
+        wake.assert_not_awaited()
 
     async def test_forced_bluetooth_wake_waits_for_reachability(self):
         hass = Mock()
         mac = "AA:BB:CC:DD:EE:FF"
         with patch.object(api_client, "async_get_clientsession"):
-            client = api_client.EinkCanvasApiClient(hass, "192.0.2.1", mac_address=mac, ble_wake_wait_seconds=0)
+            record_host = Mock()
+            client = api_client.EinkCanvasApiClient(
+                hass, "192.0.2.1", mac_address=mac, on_host_changed=record_host, ble_wake_wait_seconds=0
+            )
         client._last_ble_wake_attempt = monotonic()
         ping = AsyncMock(side_effect=[False, False, True])
         with (
             patch.object(client, "async_is_reachable", ping),
-            patch.object(api_client, "async_ble_wake", new_callable=AsyncMock, return_value=BleWakeResult(True, True)) as wake,
+            patch.object(api_client, "async_ble_wake", new_callable=AsyncMock, return_value=BleWakeResult(True, True, ip_address="192.0.2.2")) as wake,
         ):
             self.assertTrue(await client.async_ensure_awake(force_ble=True))
-        wake.assert_awaited_once_with(hass, mac, on_connected=None)
+        wake.assert_awaited_once_with(hass, mac, read_ip=True, on_connected=None)
+        self.assertEqual(client.host, "192.0.2.2")
+        record_host.assert_called_once_with("192.0.2.2")
         self.assertEqual(ping.await_count, 3)
 
     async def test_play_resolved_local_file_and_downloaded_photo(self):
@@ -366,7 +395,7 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertEqual([item.media_content_id for item in gallery.children], [photo])
         self.assertIsNone(gallery.children[0].thumbnail)
         await asyncio.gather(*tasks)
-        library.async_refresh.assert_awaited_once_with(cache_previews=False, wake=False)
+        library.async_refresh.assert_awaited_once_with(cache_previews=False, wake=True)
         library.async_cache_missing_previews.assert_awaited_once_with()
         coordinator.async_refresh_playlists.assert_awaited_once_with()
 
@@ -497,6 +526,8 @@ class FrameControlTests(IsolatedAsyncioTestCase):
         self.assertTrue(
             registered.isdisjoint(
                 {
+                    "create_gallery", "delete_gallery", "list_galleries",
+                    "show_playlist", "list_playlists", "get_playlist", "put_playlist", "delete_playlist",
                     "update_settings",
                     "show_next",
                     "sleep",

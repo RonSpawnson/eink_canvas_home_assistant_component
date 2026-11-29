@@ -7,6 +7,13 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 
 ## [Unreleased]
 
+### Wake and library access
+- Use **Wake** to keep a frame awake over Wi-Fi or wake it through Bluetooth. A Bluetooth wake reads the frame’s IP address and saves changes to the config entry. Existing Wake automations keep their entity ID. Change automations that press **Whistle** to press **Wake**.
+- Opening a frame’s Library or media browser for the first time can wake it to build the cache.
+
+### Gallery and playlist actions
+- Gallery and playlist management now uses the Library and its WebSocket API. The integration no longer registers the gallery and playlist actions. To replace `show_playlist` in an automation, call `media_player.play_media` on the frame with `media_content_type: playlist` and `media_content_id: "playlist:Family"` for a playlist named Family.
+
 ### Bug fixes
 - Play a still snapshot when a Home Assistant image entity is selected for display.
 - Preserve the 2160 × 3060 panel resolution when processing uploads for the 28.5-inch frame.
@@ -38,6 +45,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Pick an image from Home Assistant media or attach a file in the Upload image action.
 
 ### Media browser
+- Green badges in the Library mark the last photo and active local playlist reported by the frame.
 - Swipe through gallery and playlist photo previews on mobile. Swipe right for the next photo and left for the previous one.
 - Open frame galleries from the top level. The built-in gallery appears as Default gallery.
 - Browse and play local playlists and their images. Home Assistant caches playlist information so you can browse it while the frame sleeps.
@@ -58,7 +66,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Reorder playlist photos in a square grid and set one duration in hours. Select multiple photos to remove from a playlist.
 - Show the battery percentage next to the frame name. Buttons use the same styles in the Library and its dialogs.
 - Click outside an idle photo preview to close it. The preview stays open while sending or deleting a photo.
-- Initial library sync and automatic preview retry use an already reachable frame. Refresh library and Retry preview can wake it.
+- Automatic preview retries use a frame that is already reachable. Refresh library and Retry preview can wake it.
 
 ### Device information
 - Find Battery under Diagnostics. For automations that used the removed Current Image sensor, read the media player’s `media_title` attribute.

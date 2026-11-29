@@ -68,6 +68,7 @@ class EinkCanvasApiClient:
         *,
         mac_address: str | None = None,
         on_ble_connected: Callable[[str], None] | None = None,
+        on_host_changed: Callable[[str], None] | None = None,
         ble_wake_wait_seconds: int = 10,
         http_online_timeout_seconds: int = 30,
     ) -> None:
@@ -76,6 +77,7 @@ class EinkCanvasApiClient:
         self._host = host
         self._session = async_get_clientsession(hass)
 
+        self._on_host_changed = on_host_changed
         self._on_ble_connected = on_ble_connected
         self._mac_address = (mac_address or "").strip()
         self._ble_wake_wait_seconds = int(ble_wake_wait_seconds)
@@ -271,15 +273,13 @@ class EinkCanvasApiClient:
             )
             return None
 
-    async def async_ensure_awake(self, *, force_ble: bool = False) -> bool:
+    async def async_ensure_awake(self, *, force_ble: bool = False, keep_alive: bool = False) -> bool:
         """Return whether Wi-Fi is reachable after a possible Bluetooth wake."""
         log_prefix = "BLE wake" if force_ble else "BLE auto-wake"
+        if await self.async_is_reachable():
+            return await self.whistle() if keep_alive else True
         if not self._mac_address:
             return False
-
-        # Fast path: already online.
-        if await self.async_is_reachable():
-            return True
 
         now = time.monotonic()
         # Cooldown by default; explicit forced wakes bypass the cooldown.
@@ -297,7 +297,7 @@ class EinkCanvasApiClient:
         async with self._ble_wake_lock:
             # Another task may have woken it while we waited for the lock.
             if await self.async_is_reachable():
-                return True
+                return await self.whistle() if keep_alive else True
 
             now = time.monotonic()
             if not force_ble:
@@ -317,7 +317,13 @@ class EinkCanvasApiClient:
             else:
                 _LOGGER.debug("Auto-waking device via BLE: %s", self._mac_address)
 
-            result = await async_ble_wake(self._hass, self._mac_address, on_connected=self._on_ble_connected)
+            result = await async_ble_wake(
+                self._hass, self._mac_address, read_ip=True, on_connected=self._on_ble_connected
+            )
+            if result.ok and result.ip_address and result.ip_address != self._host:
+                self._host = result.ip_address
+                if self._on_host_changed is not None:
+                    self._on_host_changed(self._host)
             if not result.attempted:
                 _LOGGER.debug(
                     "%s skipped: %s",
@@ -381,7 +387,6 @@ class EinkCanvasApiClient:
           attempting the HTTP call.
         """
         key = self._request_key("GET", ENDPOINT_STATUS)
-        url = f"http://{self._host}{ENDPOINT_STATUS}"
         try:
             attempt_http_anyway, do_ble_wake = self._resolve_wake_policy(wake)
             if do_ble_wake:
@@ -395,6 +400,7 @@ class EinkCanvasApiClient:
                         self._host,
                     )
                     return None
+            url = f"http://{self._host}{ENDPOINT_STATUS}"
             async with async_timeout.timeout(10):
                 async with self._session.get(url) as response:
                     if response.status == 200:
@@ -469,7 +475,6 @@ class EinkCanvasApiClient:
             timeout: Optional custom timeout in seconds (default: 10s).
         """
         key = self._request_key("GET", ENDPOINT_DEVICE_INFO)
-        url = f"http://{self._host}{ENDPOINT_DEVICE_INFO}"
         request_timeout = timeout if timeout is not None else 10
         try:
             attempt_http_anyway, do_ble_wake = self._resolve_wake_policy(wake)
@@ -487,6 +492,7 @@ class EinkCanvasApiClient:
                         self._host,
                     )
                     return None
+            url = f"http://{self._host}{ENDPOINT_DEVICE_INFO}"
             async with async_timeout.timeout(request_timeout):
                 async with self._session.get(url) as response:
                     text_response = await response.text()
@@ -689,7 +695,6 @@ class EinkCanvasApiClient:
     async def whistle(self) -> bool:
         """Send keep-alive signal."""
         try:
-            await self.async_ensure_awake()
             async with async_timeout.timeout(10):
                 async with self._session.get(
                     f"http://{self._host}{ENDPOINT_WHISTLE}"

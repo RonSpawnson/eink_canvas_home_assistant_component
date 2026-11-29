@@ -26,12 +26,11 @@ async def async_setup_entry(
         EinkSleepButton(hass, config_entry, host, name),
         EinkRebootButton(hass, config_entry, host, name),
         EinkClearScreenButton(hass, config_entry, host, name),
-        EinkWhistleButton(hass, config_entry, host, name),
         EinkRefreshButton(hass, config_entry, host, name),
     ]
 
+    wake = EinkBluetoothWakeButton(hass, config_entry, host, name)
     if normalize_bt_mac(config_entry.data.get(CONF_MAC_ADDRESS)):
-        wake = EinkBluetoothWakeButton(hass, config_entry, host, name)
         registry = er.async_get(hass)
         key = (Platform.BUTTON, DOMAIN, wake.unique_id)
         if registry.async_get_entity_id(*key) is None and key not in registry.deleted_entities:
@@ -53,7 +52,7 @@ async def async_setup_entry(
                     Platform.BUTTON, DOMAIN, previous.unique_id, config_entry=config_entry
                 )
                 registry.async_update_entity(restored.entity_id, new_unique_id=wake.unique_id)
-        buttons.append(wake)
+    buttons.append(wake)
 
     async_add_entities(buttons)
 
@@ -132,23 +131,6 @@ class EinkClearScreenButton(EinkBaseButton):
         await self._config_entry.runtime_data.coordinator.async_request_refresh()
 
 
-class EinkWhistleButton(EinkBaseButton):
-    """Send a keep-alive request to delay inactivity sleep."""
-
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
-        """Initialize the button."""
-        super().__init__(hass, config_entry, host, device_name)
-        self._attr_name = "Whistle"
-        self._attr_unique_id = f"eink_display_{self._frame_id}_whistle"
-        self._attr_icon = "mdi:whistle"
-        self._attr_entity_category = EntityCategory.CONFIG
-
-    async def async_press(self) -> None:
-        """Handle the button press."""
-        if not await self._config_entry.runtime_data.api_client.whistle():
-            raise HomeAssistantError("Frame whistle command failed")
-
-
 class EinkRefreshButton(EinkBaseButton):
     """Button to refresh device info."""
 
@@ -173,11 +155,11 @@ class EinkBluetoothWakeButton(EinkBaseButton):
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry, host: str, device_name: str) -> None:
         super().__init__(hass, config_entry, host, device_name)
-        self._attr_name = "Wake (Bluetooth)"
+        self._attr_name = "Wake"
         self._attr_unique_id = f"eink_display_{self._frame_id}_bt_wake"
         self._attr_icon = "mdi:bluetooth-connect"
         self._attr_entity_category = EntityCategory.CONFIG
 
     async def async_press(self) -> None:
-        if not await self._config_entry.runtime_data.api_client.async_ensure_awake(force_ble=True):
-            raise HomeAssistantError("Frame did not become reachable over Wi-Fi after Bluetooth wake")
+        if not await self._config_entry.runtime_data.api_client.async_ensure_awake(force_ble=True, keep_alive=True):
+            raise HomeAssistantError("Could not wake the frame or keep it awake")

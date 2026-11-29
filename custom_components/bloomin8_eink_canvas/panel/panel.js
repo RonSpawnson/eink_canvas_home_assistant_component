@@ -75,6 +75,8 @@ class Bloomin8LibraryPanel extends LitElement {
     _pickerChanges: { state: true },
     _playlistRemoval: { state: true },
     _canAdvance: { state: true },
+    _currentPhoto: { state: true },
+    _activePlaylist: { state: true },
     _lastFrame: { state: true },
     _deleting: { state: true },
     _selectedImages: { state: true },
@@ -100,7 +102,7 @@ class Bloomin8LibraryPanel extends LitElement {
     this._hass = hass;
     const dark = Boolean(hass.themes?.darkMode);
     this.toggleAttribute("dark", dark);
-    this._updateNextTrack();
+    this._updatePlayback();
     this._initialize();
   }
 
@@ -178,7 +180,7 @@ class Bloomin8LibraryPanel extends LitElement {
       localStorage.setItem(this._storageKey, id);
     } catch {}
     this._section = undefined;
-    this._updateNextTrack();
+    this._updatePlayback();
     this._galleries = [];
     this._playlists = [];
     this._libraryImages = [];
@@ -196,10 +198,12 @@ class Bloomin8LibraryPanel extends LitElement {
     }
   }
 
-  _updateNextTrack() {
+  _updatePlayback() {
     const entityId = this._frames.find((frame) => frame.id === this._frameId)?.entity_id;
     const player = this._hass.states?.[entityId];
     this._canAdvance = Boolean(player?.attributes.supported_features & NEXT_TRACK);
+    this._currentPhoto = player?.attributes.media_content_id;
+    this._activePlaylist = player?.attributes.media_playlist;
   }
 
   _openSection(section) {
@@ -721,7 +725,7 @@ class Bloomin8LibraryPanel extends LitElement {
     try {
       let result;
       try {
-        result = await this._call("library/refresh", { wake: !initial });
+        result = await this._call("library/refresh");
         this._frames = this._frames.map((frame) => frame.id === this._frameId
           ? { ...frame, library_synced: true }
           : frame);
@@ -981,6 +985,7 @@ class Bloomin8LibraryPanel extends LitElement {
                   <span class="thumbnail">
                     <span class="playlist-placeholder" aria-hidden="true">♫</span>
                     ${this._thumbnail(playlist)}
+                    ${this._playlistBadge(playlist.name)}
                   </span>
                   <span class="playlist-label">${playlist.name}</span>
                 </button>`)}
@@ -1196,6 +1201,7 @@ class Bloomin8LibraryPanel extends LitElement {
           const selected = mode === "delete" && this._selectedImages.has(image.path);
           return html`
             <article class=${selected ? "image selected" : "image"}>
+              ${image.path && image.path === this._currentPhoto ? html`<span class="playback-badge" title="Last reported by the frame">Now showing</span>` : nothing}
               ${mode === "delete" || picked ? html`
                 <label class="thumbnail selectable ${picked ? "photo-choice" : ""}">
                   ${this._thumbnail(image)}
@@ -1214,6 +1220,12 @@ class Bloomin8LibraryPanel extends LitElement {
       </div>`;
   }
 
+  _playlistBadge(name) {
+    return name === this._activePlaylist
+      ? html`<span class="playback-badge" title="Last reported by the frame">Active</span>`
+      : nothing;
+  }
+
   _renderPlaylists() {
     return html`
       <section>
@@ -1226,7 +1238,7 @@ class Bloomin8LibraryPanel extends LitElement {
             ${this._playlists.map(({ name, thumbnails = [] }) => html`
               <button type="button" class="button playlist-row" ?disabled=${this._busy} @click=${(event) => this._openPlaylist(name, event.currentTarget)}>
                 <span class="playlist-row-content">
-                  ${name}
+                  <span>${name} ${this._playlistBadge(name)}</span>
                   ${thumbnails.length ? html`<span class="playlist-samples">
                     ${thumbnails.map((url) => html`<img src=${url} alt="" loading="lazy">`)}
                   </span>` : nothing}
@@ -1242,7 +1254,7 @@ class Bloomin8LibraryPanel extends LitElement {
     return html`
       <section>
         <div class="section-header">
-          ${this._dialogHeading(name)}
+          <div class="actions">${this._dialogHeading(name)} ${this._playlistBadge(name)}</div>
           <div class="actions">
             <button type="button" class="button button-primary" ?disabled=${this._busy}
               @click=${(event) => this._play(event.currentTarget, "show_playlist", { name }, "Playlist started.")}>Play</button>

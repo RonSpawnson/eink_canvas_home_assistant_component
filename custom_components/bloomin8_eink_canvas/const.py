@@ -126,12 +126,4 @@ SERVICE_NAMES = [
     "upload_images_multi",
     "upload_dithered_image_data",
     "delete_image",
-    "create_gallery",
-    "delete_gallery",
-    "list_galleries",
-    "show_playlist",
-    "list_playlists",
-    "get_playlist",
-    "put_playlist",
-    "delete_playlist",
 ]

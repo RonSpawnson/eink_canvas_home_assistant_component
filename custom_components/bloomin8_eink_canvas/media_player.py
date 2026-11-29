@@ -175,21 +175,28 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         )
 
     @property
-    def _current_image_path(self) -> str | None:
+    def media_content_id(self) -> str | None:
         path = (self.coordinator.data or {}).get("image")
         return path if isinstance(path, str) and path else None
+
+    @property
+    def media_playlist(self) -> str | None:
+        data = self.coordinator.data or {}
+        if data.get("play_type") in (2, "2"):
+            return data.get("playlist") or None
+        return None
 
     @property
     def media_image_hash(self) -> str | None:
         """Use the saved preview's content hash for the artwork URL."""
         library = self._config_entry.runtime_data.library
-        if library is not None and (path := self._current_image_path):
+        if library is not None and (path := self.media_content_id):
             return library.image(path).get("preview")
         return None
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
         """Read the current artwork from the saved library."""
-        return await self._async_get_saved_preview(self._current_image_path)
+        return await self._async_get_saved_preview(self.media_content_id)
 
     async def async_get_browse_image(
         self,
@@ -210,7 +217,7 @@ class EinkDisplayMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def media_title(self) -> str | None:
         """Return the current media title."""
-        if path := self._current_image_path:
+        if path := self.media_content_id:
             return path.rsplit("/", 1)[-1]
         return None
 

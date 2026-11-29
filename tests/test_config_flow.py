@@ -319,7 +319,7 @@ class FrameSetupTests(IsolatedAsyncioTestCase):
             data={"host": HOST, "name": "Kitchen", "mac_address": MAC},
             options={"orientation": "landscape", "fill_mode": "cover", "contain_color": "black"},
             title="Kitchen",
-            minor_version=8,
+            minor_version=9,
             unique_id=MAC,
         )
         registry.async_remove.assert_called_once_with("text.kitchen")

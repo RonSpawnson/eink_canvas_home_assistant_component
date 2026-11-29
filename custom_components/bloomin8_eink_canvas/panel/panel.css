@@ -284,7 +284,23 @@ button:disabled, input:disabled, select:disabled { opacity: .55; cursor: default
 .frame-menu em { padding: 8px 10px; white-space: nowrap; color: var(--muted-foreground); }
 .frame-menu button[aria-current="true"] { color: var(--primary); background: var(--accent); }
 .image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr)); gap: 8px; }
-.image { min-width: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); overflow: hidden; }
+.image { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); overflow: hidden; }
+.playback-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #166534;
+  color: white;
+  font: 600 11px/1.4 "BLOOMIN8 Geist", system-ui, sans-serif;
+  vertical-align: middle;
+  pointer-events: none;
+}
+.image > .playback-badge, .playlist-cover .playback-badge {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 6px;
+  inset-block-end: 6px;
+}
 .image.selected { outline: 2px solid var(--destructive); }
 .thumbnail { background: var(--muted); overflow: hidden; }
 .thumbnail { display: block; aspect-ratio: 4 / 3; }

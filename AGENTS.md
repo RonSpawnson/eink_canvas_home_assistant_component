@@ -36,8 +36,8 @@ This file is guidance for coding agents (and humans) working on this repository.
 ## Library synchronization
 
 - Serve the library, browser thumbnails, and media player artwork from Home Assistant storage.
-- Attempt the first sync when someone opens the frame in the media browser or the admin panel. The media browser can show the saved index while previews download in the background.
-- Automatic sync and automatic preview retries use a frame that is already reachable. Consider background sync at most once per 24 hours, when the frame has already been seen awake.
+- Wake the frame if needed for the first sync when someone opens the frame in the media browser or the admin panel. The media browser can show the saved index while previews download in the background.
+- Background sync and automatic preview retries use a frame that is already reachable. Consider background sync at most once per 24 hours, when the frame has already been seen awake.
 - **Refresh library** and **Retry preview** can wake the frame to read library data. Reuse a saved preview unless the file changed or its preview is missing.
 
 ## Development & validation checklist

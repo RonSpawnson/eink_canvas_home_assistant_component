@@ -94,9 +94,8 @@ class FrameBluetoothClient:
                             data = (await replies.get()).get("data")
                             if not isinstance(data, dict):
                                 continue
-                            if ssid is None and data.get("connecting") == "":
-                                if on_ssid:
-                                    on_ssid("")
+                            if on_ssid and ssid is None and data.get("connecting") == "":
+                                on_ssid("")
                                 return data
                             network = data.get("connecting") or data.get("ssid")
                             if on_ssid and isinstance(network, str) and network:

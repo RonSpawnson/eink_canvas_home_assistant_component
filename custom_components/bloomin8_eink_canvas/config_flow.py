@@ -114,7 +114,7 @@ class EinkDisplayConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Connect a frame using its local device information."""
 
     VERSION = 1
-    MINOR_VERSION = 8
+    MINOR_VERSION = 9
 
     def __init__(self) -> None:
         self._pending_buzzer: tuple[_DiscoveredCandidate, bool] | None = None

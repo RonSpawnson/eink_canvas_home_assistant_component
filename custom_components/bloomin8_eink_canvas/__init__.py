@@ -59,13 +59,6 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-try:
-    # Available in newer Home Assistant versions; allows returning data to the caller.
-    from homeassistant.core import SupportsResponse  # type: ignore
-except Exception:  # pragma: no cover
-    SupportsResponse = None  # type: ignore
-
-
 @dataclass
 class RuntimeData:
     """Runtime data for BLOOMIN8 E-Ink Canvas integration."""
@@ -84,10 +77,10 @@ class RuntimeData:
         async with self._library_sync_lock:
             needs_index = not library.synced
             if needs_index:
-                await library.async_refresh(cache_previews=False, wake=False)
+                await library.async_refresh(cache_previews=False, wake=True)
             try:
                 if not self.coordinator.playlists_cached:
-                    if not needs_index and not await self.api_client.async_is_reachable():
+                    if not needs_index and not await self.api_client.async_ensure_awake():
                         raise HomeAssistantError("The frame is asleep or unreachable.")
                     await self.coordinator.async_refresh_playlists()
             finally:
@@ -132,7 +125,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version != 1:
         return False
-    if entry.minor_version >= 8:
+    if entry.minor_version >= 9:
         return True
 
     registry = er.async_get(hass)
@@ -141,13 +134,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if (
             entity.platform == DOMAIN
             and (
-                (entity.domain == Platform.BUTTON and entity.unique_id.endswith("_next_image"))
+                (entity.domain == Platform.BUTTON and entity.unique_id.endswith(("_next_image", "_whistle")))
                 or (entity.domain == Platform.SENSOR and entity.unique_id.endswith(("_firmware_version", "_device_info", "_current_image", "_logs")))
             )
         ):
             registry.async_remove(entity.entity_id)
     if entry.minor_version >= 3:
-        hass.config_entries.async_update_entry(entry, minor_version=8)
+        hass.config_entries.async_update_entry(entry, minor_version=9)
         return True
 
     data = dict(entry.data)
@@ -170,7 +163,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for entity in entities:
         if entity.domain == Platform.TEXT and entity.platform == DOMAIN:
             registry.async_remove(entity.entity_id)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=8)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, title=name, unique_id=mac or entry.unique_id, minor_version=9)
     return True
 
 
@@ -224,12 +217,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -
         if entry.data.get(CONF_MAC_ADDRESS) == address and not entry.data.get(CONF_BLUETOOTH_REACHED):
             hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_BLUETOOTH_REACHED: True})
 
-    # Create API client
+    @callback
+    def record_host(host: str) -> None:
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: host})
+
     api_client = EinkCanvasApiClient(
         hass,
         host,
         mac_address=mac_address,
         on_ble_connected=record_ble_connection,
+        on_host_changed=record_host,
     )
 
     # Centralize device-info fetching (no polling — push-only for battery savings).
@@ -364,30 +361,6 @@ def _get_entries_from_service_call(
                 entries.append(entry)
 
     return entries
-
-
-def _get_single_entry_from_service_call(
-    hass: HomeAssistant,
-    call: ServiceCall,
-) -> EinkCanvasConfigEntry:
-    """Get exactly one entry from service call (for response-based services).
-
-    Raises ServiceValidationError if zero or multiple entries are targeted.
-    """
-    entries = _get_entries_from_service_call(hass, call)
-    if len(entries) == 0:
-        raise ServiceValidationError(
-            f"No target device found for service {call.service}",
-            translation_domain=DOMAIN,
-            translation_key="no_target_device",
-        )
-    if len(entries) > 1:
-        raise ServiceValidationError(
-            f"Service {call.service} requires exactly one target device, got {len(entries)}",
-            translation_domain=DOMAIN,
-            translation_key="multiple_targets_not_supported",
-        )
-    return entries[0]
 
 
 def _get_runtime_data(hass: HomeAssistant, entry: EinkCanvasConfigEntry) -> RuntimeData:
@@ -855,45 +828,6 @@ def _register_services(hass: HomeAssistant) -> None:
             else:
                 _LOGGER.error(f"upload_images_multi failed for gallery '{gallery}' (prepared={len(prepared)}, skipped={skipped})")
 
-    async def handle_list_playlists(call: ServiceCall) -> dict[str, Any] | None:
-        """List playlists via GET /playlist/list."""
-        entry = _get_single_entry_from_service_call(hass, call)
-        runtime_data = _get_runtime_data(hass, entry)
-        playlists = await runtime_data.coordinator.async_list_playlists() or []
-        _LOGGER.debug(f"Playlists: {len(playlists)}")
-        if SupportsResponse is not None:
-            return {"playlists": playlists}
-        return None
-
-    async def handle_get_playlist(call: ServiceCall) -> dict[str, Any] | None:
-        """Get playlist via GET /playlist?name=..."""
-        entry = _get_single_entry_from_service_call(hass, call)
-        runtime_data = _get_runtime_data(hass, entry)
-        name = call.data.get("name")
-        if not name:
-            _LOGGER.error("Missing name for get_playlist")
-            return {"error": "missing name"} if SupportsResponse is not None else None
-        playlist = await runtime_data.coordinator.async_get_playlist(str(name))
-        if playlist is None:
-            _LOGGER.error(f"Get playlist failed: {name}")
-            if SupportsResponse is not None:
-                return {"name": str(name), "playlist": None}
-            return None
-        _LOGGER.debug(f"Fetched playlist: {name}")
-        if SupportsResponse is not None:
-            return {"name": str(name), "playlist": playlist}
-        return None
-
-    async def handle_list_galleries(call: ServiceCall) -> dict[str, Any] | None:
-        """List galleries via GET /gallery/list."""
-        entry = _get_single_entry_from_service_call(hass, call)
-        runtime_data = _get_runtime_data(hass, entry)
-        galleries = await runtime_data.api_client.get_galleries() or []
-        _LOGGER.debug(f"Galleries: {len(galleries)}")
-        if SupportsResponse is not None:
-            return {"galleries": galleries}
-        return None
-
     async def handle_upload_image_data(call: ServiceCall) -> None:
         """Upload an image provided as base64-encoded bytes."""
         entries = _get_entries_from_service_call(hass, call)
@@ -976,113 +910,11 @@ def _register_services(hass: HomeAssistant) -> None:
             else:
                 _LOGGER.error(f"Delete image failed: {gallery}/{filename}")
 
-    async def handle_create_gallery(call: ServiceCall) -> None:
-        """Create a gallery."""
-        entries = _get_entries_from_service_call(hass, call)
-        name = call.data.get("name")
-
-        if not name:
-            _LOGGER.error("Missing name for create_gallery")
-            return
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.create_gallery(name)
-            if success:
-                _LOGGER.debug(f"Created gallery: {name}")
-            else:
-                _LOGGER.error(f"Create gallery failed: {name}")
-
-    async def handle_delete_gallery(call: ServiceCall) -> None:
-        """Delete a gallery."""
-        entries = _get_entries_from_service_call(hass, call)
-        name = call.data.get("name")
-
-        if not name:
-            _LOGGER.error("Missing name for delete_gallery")
-            return
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.delete_gallery(name)
-            if success:
-                _LOGGER.debug(f"Deleted gallery: {name}")
-            else:
-                _LOGGER.error(f"Delete gallery failed: {name}")
-
-    async def handle_show_playlist(call: ServiceCall) -> None:
-        """Start playlist playback."""
-        entries = _get_entries_from_service_call(hass, call)
-        playlist = call.data.get("playlist")
-        image = call.data.get("image")
-        dither = call.data.get("dither")
-
-        if not playlist:
-            _LOGGER.error("Missing playlist for show_playlist")
-            return
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.api_client.show_playlist(playlist, image=image, dither=dither)
-            if success:
-                _LOGGER.debug(f"Started playlist: {playlist}")
-                try:
-                    await runtime_data.coordinator.async_request_refresh()
-                except Exception:
-                    _LOGGER.debug("Post-action refresh failed (device may be asleep)")
-            else:
-                _LOGGER.error(f"Start playlist failed: {playlist}")
-
-    async def handle_put_playlist(call: ServiceCall) -> None:
-        """Create/overwrite a playlist."""
-        entries = _get_entries_from_service_call(hass, call)
-        name = call.data.get("name")
-        playlist_type = call.data.get("type")
-        time_offset = call.data.get("time_offset")
-        items = call.data.get("items")
-
-        if not name or not playlist_type or items is None:
-            _LOGGER.error("Missing required fields for put_playlist (name, type, items)")
-            return
-
-        payload: dict[str, Any] = {
-            "name": name,
-            "type": playlist_type,
-            "list": items,
-        }
-        if time_offset is not None:
-            payload["time_offset"] = time_offset
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.coordinator.async_put_playlist(payload)
-            if success:
-                _LOGGER.debug(f"Playlist created/updated: {name}")
-            else:
-                _LOGGER.error(f"Put playlist failed: {name}")
-
-    async def handle_delete_playlist(call: ServiceCall) -> None:
-        """Delete a playlist."""
-        entries = _get_entries_from_service_call(hass, call)
-        name = call.data.get("name")
-
-        if not name:
-            _LOGGER.error("Missing name for delete_playlist")
-            return
-
-        for entry in entries:
-            runtime_data = _get_runtime_data(hass, entry)
-            success = await runtime_data.coordinator.async_delete_playlist(name)
-            if success:
-                _LOGGER.debug(f"Deleted playlist: {name}")
-            else:
-                _LOGGER.error(f"Delete playlist failed: {name}")
-
     # ---------------------------------------------------------------------------
     # Service registration
     # ---------------------------------------------------------------------------
 
-    services: list[tuple[str, Any, dict, Any]] = [
+    services: list[tuple[str, Any, dict]] = [
         (
             "upload_image_url",
             handle_upload_image_url,
@@ -1094,7 +926,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Optional("show_now", default=True): cv.boolean,
                 vol.Optional("process", default=True): cv.boolean,
             },
-            None,
         ),
         (
             "upload_image_data",
@@ -1106,7 +937,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Optional("show_now", default=True): cv.boolean,
                 vol.Optional("process", default=True): cv.boolean,
             },
-            None,
         ),
         (
             "upload_images_multi",
@@ -1117,7 +947,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Optional("override", default=False): cv.boolean,
                 vol.Optional("process", default=True): cv.boolean,
             },
-            None,
         ),
         (
             "upload_dithered_image_data",
@@ -1126,7 +955,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Required("dithered_image_data"): cv.string,
                 vol.Required("filename"): cv.string,
             },
-            None,
         ),
         (
             "delete_image",
@@ -1135,64 +963,17 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Required("filename"): cv.string,
                 vol.Optional("gallery", default="default"): cv.string,
             },
-            None,
         ),
-        ("create_gallery", handle_create_gallery, {vol.Required("name"): cv.string}, None),
-        ("delete_gallery", handle_delete_gallery, {vol.Required("name"): cv.string}, None),
-        (
-            "list_galleries",
-            handle_list_galleries,
-            {},
-            (SupportsResponse.OPTIONAL if SupportsResponse is not None else None),
-        ),
-        (
-            "show_playlist",
-            handle_show_playlist,
-            {
-                vol.Required("playlist"): cv.string,
-                vol.Optional("image"): cv.string,
-                vol.Optional("dither"): vol.Coerce(int),
-            },
-            None,
-        ),
-        (
-            "list_playlists",
-            handle_list_playlists,
-            {},
-            (SupportsResponse.OPTIONAL if SupportsResponse is not None else None),
-        ),
-        (
-            "get_playlist",
-            handle_get_playlist,
-            {vol.Required("name"): cv.string},
-            (SupportsResponse.OPTIONAL if SupportsResponse is not None else None),
-        ),
-        (
-            "put_playlist",
-            handle_put_playlist,
-            {
-                vol.Required("name"): cv.string,
-                vol.Required("type"): vol.In(["duration", "time"]),
-                vol.Optional("time_offset"): vol.Coerce(int),
-                vol.Required("items"): cv.ensure_list,
-            },
-            None,
-        ),
-        ("delete_playlist", handle_delete_playlist, {vol.Required("name"): cv.string}, None),
     ]
 
-    for service_name, handler, schema, supports_response in services:
+    for service_name, handler, schema in services:
         # Use ALLOW_EXTRA so that Home Assistant's automatic entity_id/device_id
         # fields (injected when using `target` in services.yaml) are accepted.
-        kwargs: dict[str, Any] = {"schema": vol.Schema(schema, extra=vol.ALLOW_EXTRA)}
-        if supports_response is not None:
-            kwargs["supports_response"] = supports_response
-
         hass.services.async_register(
             DOMAIN,
             service_name,
             handler,
-            **kwargs,
+            schema=vol.Schema(schema, extra=vol.ALLOW_EXTRA),
         )
 
 
