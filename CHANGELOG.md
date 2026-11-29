@@ -29,6 +29,7 @@ This project adheres to **[Semantic Versioning](https://semver.org/)**.
 - Dashboard artwork and media browser thumbnails use saved previews, including after a Home Assistant restart. Individual uploads save a preview from the uploaded photo.
 
 ### Image uploads
+- Retry the local photo preview if the browser cannot open its temporary file URL.
 - The Library shows a spinner on the active button while an upload or another form action runs.
 - Playing a photo from Home Assistant Media uploads the prepared JPEG and requests display in the same operation.
 - Home Assistant lowers JPEG quality when needed to fit the frame's 4 MiB upload limit. It preserves the selected crop and dimensions.

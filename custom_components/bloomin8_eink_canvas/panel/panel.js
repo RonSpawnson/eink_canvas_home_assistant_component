@@ -247,7 +247,6 @@ class Bloomin8LibraryPanel extends LitElement {
   async _chooseUpload(event) {
     const input = event.currentTarget;
     const file = input.files[0];
-    input.value = "";
     if (!file?.size) return;
     this._error = "";
     const gallery = this._gallery ?? (this._galleries.find(({ name }) => name === "default") ?? this._galleries[0])?.name ?? "default";
@@ -260,8 +259,25 @@ class Bloomin8LibraryPanel extends LitElement {
     this._syncDialogHistory();
   }
 
+  _retryUploadPreview({ file, url }) {
+    if (this._uploadDraft?.url !== url) return;
+    if (!url.startsWith("blob:")) {
+      this._uploadDraft = { ...this._uploadDraft, previewFailed: true };
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (this._uploadDraft?.url !== url) return;
+      URL.revokeObjectURL(url);
+      this._uploadDraft = reader.result
+        ? { ...this._uploadDraft, url: reader.result }
+        : { ...this._uploadDraft, previewFailed: true };
+    };
+    reader.readAsDataURL(file);
+  }
+
   _closeUpload() {
-    if (this._uploadDraft) URL.revokeObjectURL(this._uploadDraft.url);
+    if (this._uploadDraft?.url.startsWith("blob:")) URL.revokeObjectURL(this._uploadDraft.url);
     this._uploadDraft = undefined;
     this._cropPointers.clear();
   }
@@ -680,7 +696,11 @@ class Bloomin8LibraryPanel extends LitElement {
   _renderAddFile(inputId) {
     return html`
       <input id=${inputId} type="file" accept="image/*" hidden @change=${this._chooseUpload}>
-      <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${() => this.renderRoot.getElementById(inputId).click()}>
+      <button type="button" class="button button-primary" ?disabled=${this._busy} @click=${() => {
+        const input = this.renderRoot.getElementById(inputId);
+        input.value = "";
+        input.click();
+      }}>
         <span class="plus" aria-hidden="true"></span>Add file
       </button>`;
   }
@@ -1023,17 +1043,18 @@ class Bloomin8LibraryPanel extends LitElement {
           @lostpointercapture=${(event) => this._cropPointers.delete(event.pointerId)}>
           <img src=${draft.url} alt="Selected photo" style=${cropStyle} draggable="false"
             @load=${(event) => {
+              if (this._uploadDraft?.url !== draft.url) return;
               const { naturalWidth, naturalHeight } = event.currentTarget;
               this._uploadDraft = { ...this._uploadDraft, aspect: naturalWidth / naturalHeight };
             }}
-            @error=${() => { this._uploadDraft = { ...this._uploadDraft, previewFailed: true }; }}>
+            @error=${() => this._retryUploadPreview(draft)}>
         </div>
         ${crop ? html`
           <label class="crop-zoom">Zoom
             <input type="range" min="1" max=${MAX_CROP_ZOOM} step="any" .value=${String(crop.zoom)}
               ?disabled=${this._busy} @input=${(event) => this._adjustCrop(ratio, event.target.valueAsNumber)}>
           </label>` : nothing}
-        ${draft.previewFailed ? html`<p class="message">Preview unavailable for this file.</p>` : nothing}
+        ${draft.previewFailed ? html`<p class="message">Your browser could not preview this file. You can still try uploading it.</p>` : nothing}
         ${this._error ? html`<p class="message error" role="alert">${this._error}</p>` : nothing}
         <div class="actions">
           <button type="button" class="button" ?disabled=${this._busy} @click=${(event) => event.currentTarget.closest("dialog").close()}>Cancel</button>
