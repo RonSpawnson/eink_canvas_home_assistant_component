@@ -434,7 +434,8 @@ button:disabled, input:disabled, select:disabled { opacity: .55; cursor: default
 .dialog-heading h2:focus { outline: none; }
 .photo-dialog::backdrop, .library-dialog::backdrop { background: #0008; }
 .photo-preview img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: var(--radius); }
-.photo-preview .actions { justify-content: space-between; margin-top: 12px; }
+.photo-preview-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.photo-playback-actions { display: grid; justify-items: end; gap: 8px; }
 .photo-delete-progress { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; margin-top: 12px; }
 .upload-field { display: block; margin: 12px 0; }
 .upload-field select { display: block; width: 100%; margin-top: 4px; }

@@ -1103,16 +1103,16 @@ class Bloomin8LibraryPanel extends LitElement {
         ${this._deletingPreview ? html`
           <div class="photo-delete-progress" role="status">
             <span class="spinner button-spinner" aria-hidden="true"></span>Deleting…
-          </div>` : html`<div class="actions">
+          </div>` : html`<div class="photo-preview-actions">
           <button type="button" class="button button-destructive" ?disabled=${this._busy}
             @click=${this._deletePreviewPhoto}>Delete photo</button>
-          <button type="button" class=${this._previewPlaylist ? "button" : "button button-primary"}
-            ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>
-            Send to canvas
-          </button>
-          ${this._previewPlaylist ? html`
-            <button type="button" class="button button-primary" ?disabled=${this._busy || preview.loading}
-              @click=${(event) => this._sendPhoto(event, this._previewPlaylist)}>Play from this photo</button>` : nothing}
+          <div class="photo-playback-actions">
+            ${this._previewPlaylist ? html`
+              <button type="button" class="button button-primary" ?disabled=${this._busy || preview.loading}
+                @click=${(event) => this._sendPhoto(event, this._previewPlaylist)}>Play from this photo</button>` : nothing}
+            <button type="button" class=${this._previewPlaylist ? "button" : "button button-primary"}
+              ?disabled=${this._busy || preview.loading} @click=${this._sendPhoto}>Send to canvas</button>
+          </div>
         </div>`}
         ${this._renderNotice()}
       </dialog>`;
